@@ -2794,6 +2794,42 @@
       }
     }
   },
+  "previewImageLoading": "Loading image…",
+  "@previewImageLoading": {
+    "description": "Inline status shown in a Markdown Side Preview while a local embedded image is loading."
+  },
+  "previewImageRemoteLoading": "Loading image from {host}…",
+  "@previewImageRemoteLoading": {
+    "description": "Inline status shown in a Markdown Side Preview while a remote embedded image is loading.",
+    "placeholders": {
+      "host": {
+        "type": "String",
+        "example": "office-mac"
+      }
+    }
+  },
+  "previewImageTooLarge": "Image size is {size} (limit {limit}).",
+  "@previewImageTooLarge": {
+    "description": "Inline error shown in a Markdown Side Preview when an embedded image exceeds the preview size cap.",
+    "placeholders": {
+      "size": {
+        "type": "String",
+        "example": "25 MB"
+      },
+      "limit": {
+        "type": "String",
+        "example": "20 MB"
+      }
+    }
+  },
+  "previewImageExternal": "Web images are not loaded in Side Preview. Click to open in browser.",
+  "@previewImageExternal": {
+    "description": "Inline notice shown in a Markdown Side Preview for an embedded http(s) image URL."
+  },
+  "previewImageUnsupported": "Unsupported image address.",
+  "@previewImageUnsupported": {
+    "description": "Inline error shown in a Markdown Side Preview when an embedded image uses a blocked or unsupported URI scheme."
+  },
   "cmdArchiveTab": "Archive Tab",
   "@cmdArchiveTab": {
     "description": "Action to archive a tab out of the daily sidebar list while keeping its sessions running."

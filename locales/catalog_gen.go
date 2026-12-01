@@ -8016,6 +8016,90 @@ func (msgs Messages) PreviewLineBadge(line int) string {
 	return Catalog.Format(msgs.locale, "previewLineBadge", map[string]any{"line": line})
 }
 
+// PreviewImageLoading says "Loading image…"
+// in the language the app shows.
+//
+// Inline status shown in a Markdown Side Preview while a local embedded
+// image is loading.
+func PreviewImageLoading() string { return In(i18n.Locale()).PreviewImageLoading() }
+
+// PreviewImageLoading says "Loading image…"
+// in the language of msgs.
+//
+// Inline status shown in a Markdown Side Preview while a local embedded
+// image is loading.
+func (msgs Messages) PreviewImageLoading() string {
+	return Catalog.Format(msgs.locale, "previewImageLoading", nil)
+}
+
+// PreviewImageRemoteLoading says "Loading image from {host}…"
+// in the language the app shows.
+//
+// Inline status shown in a Markdown Side Preview while a remote embedded
+// image is loading.
+func PreviewImageRemoteLoading(host string) string {
+	return In(i18n.Locale()).PreviewImageRemoteLoading(host)
+}
+
+// PreviewImageRemoteLoading says "Loading image from {host}…"
+// in the language of msgs.
+//
+// Inline status shown in a Markdown Side Preview while a remote embedded
+// image is loading.
+func (msgs Messages) PreviewImageRemoteLoading(host string) string {
+	return Catalog.Format(msgs.locale, "previewImageRemoteLoading", map[string]any{"host": host})
+}
+
+// PreviewImageTooLarge says "Image size is {size} (limit {limit})."
+// in the language the app shows.
+//
+// Inline error shown in a Markdown Side Preview when an embedded image
+// exceeds the preview size cap.
+func PreviewImageTooLarge(size string, limit string) string {
+	return In(i18n.Locale()).PreviewImageTooLarge(size, limit)
+}
+
+// PreviewImageTooLarge says "Image size is {size} (limit {limit})."
+// in the language of msgs.
+//
+// Inline error shown in a Markdown Side Preview when an embedded image
+// exceeds the preview size cap.
+func (msgs Messages) PreviewImageTooLarge(size string, limit string) string {
+	return Catalog.Format(msgs.locale, "previewImageTooLarge", map[string]any{"size": size, "limit": limit})
+}
+
+// PreviewImageExternal says "Web images are not loaded in Side Preview. Click to open in browser."
+// in the language the app shows.
+//
+// Inline notice shown in a Markdown Side Preview for an embedded http(s)
+// image URL.
+func PreviewImageExternal() string { return In(i18n.Locale()).PreviewImageExternal() }
+
+// PreviewImageExternal says "Web images are not loaded in Side Preview. Click to open in browser."
+// in the language of msgs.
+//
+// Inline notice shown in a Markdown Side Preview for an embedded http(s)
+// image URL.
+func (msgs Messages) PreviewImageExternal() string {
+	return Catalog.Format(msgs.locale, "previewImageExternal", nil)
+}
+
+// PreviewImageUnsupported says "Unsupported image address."
+// in the language the app shows.
+//
+// Inline error shown in a Markdown Side Preview when an embedded image uses
+// a blocked or unsupported URI scheme.
+func PreviewImageUnsupported() string { return In(i18n.Locale()).PreviewImageUnsupported() }
+
+// PreviewImageUnsupported says "Unsupported image address."
+// in the language of msgs.
+//
+// Inline error shown in a Markdown Side Preview when an embedded image uses
+// a blocked or unsupported URI scheme.
+func (msgs Messages) PreviewImageUnsupported() string {
+	return Catalog.Format(msgs.locale, "previewImageUnsupported", nil)
+}
+
 // CmdArchiveTab says "Archive Tab"
 // in the language the app shows.
 //

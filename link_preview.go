@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -12,10 +14,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"gorex/internal/rex"
 	"gorex/locales"
@@ -64,10 +68,33 @@ const (
 	previewMaxTextBytes = 2 << 20
 	// previewMaxImageSide bounds bitmap decoding so huge photos stay light in memory.
 	previewMaxImageSide = 2048
+	// previewMaxImageFetches bounds concurrent embedded Markdown image fetches.
+	previewMaxImageFetches = 4
 	// previewMinW and previewMaxW bound the Side Preview panel width.
 	previewMinW = 320
 	previewMaxW = 480
 )
+
+type previewImageState int
+
+const (
+	previewImageLoading previewImageState = iota
+	previewImageReady
+	previewImageError
+)
+
+// previewImageEntry holds the cached fetch/decode state of one embedded
+// Markdown image inside a Side Preview.
+type previewImageEntry struct {
+	mu       sync.Mutex
+	state    previewImageState
+	src      ui.ImageSource
+	w, h     float32
+	errText  string
+	errIcon  string // lucide icon name when state == previewImageError
+	errWarn  bool   // use k.attention instead of k.danger for soft notices/caps
+	external string // non-empty for http(s):// image URLs (click opens browser)
+}
 
 // linkPlan is the resolved routing decision for a single terminal link click.
 type linkPlan struct {
@@ -110,6 +137,10 @@ type linkPreview struct {
 	md       markdown.Options
 	mdTheme  *markdown.Theme
 	mdKey    themeKey
+	ctx      context.Context
+	cancel   context.CancelFunc
+	mdImages sync.Map // raw dest -> *previewImageEntry
+	imgSem   chan struct{}
 
 	// Fallback or error messaging.
 	title  string
@@ -445,9 +476,19 @@ func shortFSError(err error) string {
 	return err.Error()
 }
 
+// setPreview replaces the active Side Preview and cancels any background
+// Markdown asset fetches started for the previous preview.
+func (a *App) setPreview(pv *linkPreview) {
+	if a.preview != nil && a.preview != pv && a.preview.cancel != nil {
+		a.preview.cancel()
+	}
+	a.preview = pv
+}
+
 // openLocalPreview opens the Side Preview panel for a local file and loads its
 // content into memory subject to safe size caps.
 func (a *App) openLocalPreview(p *Pane, path string, kind previewKind, line int) {
+	ctx, cancel := context.WithCancel(context.Background())
 	pv := &linkPreview{
 		originPane:  p,
 		name:        filepath.Base(path),
@@ -455,10 +496,12 @@ func (a *App) openLocalPreview(p *Pane, path string, kind previewKind, line int)
 		localPath:   path,
 		line:        line,
 		kind:        kind,
+		ctx:         ctx,
+		cancel:      cancel,
 		wantFocus:   true,
 	}
 	a.loadPreviewFile(pv, path)
-	a.preview = pv
+	a.setPreview(pv)
 	a.focusReq = nil
 	a.changed()
 }
@@ -467,6 +510,7 @@ func (a *App) openLocalPreview(p *Pane, path string, kind previewKind, line int)
 // in-flight remote download and returns the preview handle so download
 // completion can populate it if still active.
 func (a *App) openRemotePreview(p *Pane, hostLabel, name, remotePath string, kind previewKind, line int, x *fileTransfer) *linkPreview {
+	ctx, cancel := context.WithCancel(context.Background())
 	pv := &linkPreview{
 		originPane:  p,
 		hostLabel:   hostLabel,
@@ -476,9 +520,11 @@ func (a *App) openRemotePreview(p *Pane, hostLabel, name, remotePath string, kin
 		kind:        kind,
 		state:       previewLoading,
 		transfer:    x,
+		ctx:         ctx,
+		cancel:      cancel,
 		wantFocus:   true,
 	}
-	a.preview = pv
+	a.setPreview(pv)
 	a.focusReq = nil
 	a.changed()
 	return pv
@@ -486,7 +532,7 @@ func (a *App) openRemotePreview(p *Pane, hostLabel, name, remotePath string, kin
 
 // showPreviewError opens the Side Preview panel with a clear error message.
 func (a *App) showPreviewError(p *Pane, hostLabel, name, displayPath string, line int, title, detail string) {
-	a.preview = &linkPreview{
+	a.setPreview(&linkPreview{
 		originPane:  p,
 		hostLabel:   hostLabel,
 		name:        cmp.Or(name, displayPath),
@@ -496,7 +542,7 @@ func (a *App) showPreviewError(p *Pane, hostLabel, name, displayPath string, lin
 		title:       title,
 		detail:      detail,
 		wantFocus:   true,
-	}
+	})
 	a.focusReq = nil
 	a.changed()
 }
@@ -566,16 +612,19 @@ func (a *App) loadPreviewFile(pv *linkPreview, localPath string) {
 		}
 		pv.text = string(data)
 		if pv.kind == previewMarkdown {
+			if pv.ctx == nil {
+				pv.ctx, pv.cancel = context.WithCancel(context.Background())
+			}
+			if pv.imgSem == nil {
+				pv.imgSem = make(chan struct{}, previewMaxImageFetches)
+			}
 			pv.md.OnLink = func(dest string) {
 				a.openPreviewMarkdownLink(pv, dest)
 			}
-			// Only resolve relative Markdown images on disk for local previews;
-			// remote Markdown files live in ~/Downloads where sibling files are unrelated.
-			if pv.hostLabel == "" {
-				pv.md.LoadImage = markdown.FileImages(filepath.Dir(localPath))
-			} else {
-				pv.md.LoadImage = nil
-			}
+			// Embedded images are loaded and rendered by renderPreviewMarkdownBlock
+			// so both local and remote previews share one bounded loader and clear
+			// inline error feedback without ever reading unrelated files in ~/Downloads.
+			pv.md.LoadImage = nil
 		}
 		pv.state = previewReady
 
@@ -613,41 +662,117 @@ func looksBinary(data []byte) bool {
 	return !utf8.Valid(data)
 }
 
-func (a *App) openPreviewMarkdownLink(pv *linkPreview, dest string) {
+type mdDestKind int
+
+const (
+	mdDestIgnore mdDestKind = iota
+	mdDestExternal
+	mdDestUnsupported
+	mdDestFile
+)
+
+// parseMarkdownAssetDest classifies a Markdown link or image destination.
+// For mdDestFile, clean has any #fragment or ?query stripped and percent-
+// encoded path segments unescaped.
+func parseMarkdownAssetDest(dest string) (mdDestKind, string) {
 	dest = strings.TrimSpace(dest)
 	if dest == "" || strings.HasPrefix(dest, "#") {
-		return
+		return mdDestIgnore, ""
 	}
 	if ui.SafeToOpen(dest) {
-		a.openExternal(dest)
-		return
+		return mdDestExternal, dest
 	}
-	// Reject any non-HTTP(S)/mailto URI scheme (including javascript:, data:, file:).
+	// Reject non-HTTP(S)/mailto URI schemes (javascript:, data:, file:, etc.)
+	// while preserving Windows drive letters like C:\dir\file.
 	if u, err := url.Parse(dest); err == nil && len(u.Scheme) > 1 {
+		return mdDestUnsupported, ""
+	}
+	p, _, _ := strings.Cut(dest, "#")
+	p, _, _ = strings.Cut(p, "?")
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return mdDestIgnore, ""
+	}
+	if unescaped, err := url.PathUnescape(p); err == nil {
+		p = unescaped
+	}
+	return mdDestFile, p
+}
+
+func (a *App) openPreviewMarkdownLink(pv *linkPreview, dest string) {
+	kind, clean := parseMarkdownAssetDest(dest)
+	switch kind {
+	case mdDestExternal:
+		a.openExternal(clean)
+		return
+	case mdDestIgnore, mdDestUnsupported:
 		return
 	}
-	// Strip optional #anchor from a relative file path.
-	dest, _, _ = strings.Cut(dest, "#")
-	dest = strings.TrimSpace(dest)
-	if pv == nil || dest == "" {
+	if pv == nil || clean == "" {
 		return
 	}
-	if pv.originPane != nil && pv.originPane.host != nil {
-		if target := resolveRemoteRelative(pv.displayPath, dest); target != "" {
-			a.openLinkWith(pv.originPane, target, false)
+	if pv.isRemote() {
+		if pv.originPane == nil || pv.originPane.host == nil {
+			return
 		}
+		target := resolveRemoteRelative(pv.displayPath, clean)
+		raw, line, isFileURL, ok := parseFileLink(target)
+		if !ok {
+			return
+		}
+		a.openRemoteFileLink(pv.originPane, classifyFilePlan(raw, line, true, isFileURL, false))
 		return
 	}
 	if pv.localPath == "" {
 		return
 	}
-	base := filepath.Dir(pv.localPath)
-	rel := filepath.Join(base, filepath.FromSlash(dest))
-	a.openLinkWith(pv.originPane, rel, false)
+	target := clean
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(pv.localPath), filepath.FromSlash(clean))
+	}
+	raw, line, isFileURL, ok := parseFileLink(target)
+	if !ok {
+		return
+	}
+	a.openLocalFileLink(pv.originPane, classifyFilePlan(raw, line, false, isFileURL, false))
 }
 
-// resolveRemoteRelative resolves a relative Markdown link dest against the
-// remote directory of displayPath without ever leaking a local Downloads path.
+func (pv *linkPreview) isRemote() bool {
+	return pv != nil && (pv.hostLabel != "" || (pv.originPane != nil && pv.originPane.host != nil))
+}
+
+func isWindowsRemotePath(p string) bool {
+	if len(p) >= 2 && p[1] == ':' && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) {
+		return true
+	}
+	if strings.HasPrefix(p, `\\`) {
+		return true
+	}
+	return strings.Contains(p, `\`) && !strings.Contains(p, "/")
+}
+
+func cleanWindowsRemotePath(baseDir, rel string) string {
+	prefix := ""
+	rest := baseDir
+	switch {
+	case len(baseDir) >= 2 && baseDir[1] == ':':
+		prefix = baseDir[:2]
+		rest = baseDir[2:]
+	case strings.HasPrefix(baseDir, `\\`):
+		prefix = `\\`
+		rest = baseDir[2:]
+	}
+	joined := strings.ReplaceAll(rest, `\`, "/") + "/" + strings.ReplaceAll(rel, `\`, "/")
+	cleaned := path.Clean(joined)
+	if prefix == `\\` {
+		cleaned = strings.TrimPrefix(cleaned, "/")
+	}
+	return prefix + strings.ReplaceAll(cleaned, "/", `\`)
+}
+
+// resolveRemoteRelative resolves a relative Markdown link or image dest
+// against the remote directory of displayPath without ever leaking a local
+// Downloads path.
 func resolveRemoteRelative(displayPath, dest string) string {
 	if dest == "" {
 		return ""
@@ -658,12 +783,30 @@ func resolveRemoteRelative(displayPath, dest string) string {
 	}
 	dir := remotePathDir(displayPath)
 	if dir == "" {
-		return dest
+		if isWindowsRemotePath(displayPath) {
+			return strings.ReplaceAll(path.Clean(strings.ReplaceAll(dest, `\`, "/")), "/", `\`)
+		}
+		return path.Clean(strings.ReplaceAll(dest, `\`, "/"))
 	}
-	if strings.HasPrefix(dir, "/") {
-		return path.Clean(dir + "/" + strings.ReplaceAll(dest, `\`, "/"))
+	if isWindowsRemotePath(dir) {
+		return cleanWindowsRemotePath(dir, dest)
 	}
-	return hostPath(dir, strings.ReplaceAll(dest, "/", `\`))
+	normDest := strings.ReplaceAll(dest, `\`, "/")
+	if dir == "~" {
+		cleaned := path.Clean(normDest)
+		if cleaned == "." {
+			return "~"
+		}
+		return "~/" + cleaned
+	}
+	if rest, ok := strings.CutPrefix(dir, "~/"); ok {
+		cleaned := path.Clean(rest + "/" + normDest)
+		if cleaned == "." {
+			return "~"
+		}
+		return "~/" + cleaned
+	}
+	return path.Clean(dir + "/" + normDest)
 }
 
 func remotePathDir(p string) string {
@@ -676,6 +819,414 @@ func remotePathDir(p string) string {
 		return trimmed[:1]
 	}
 	return trimmed[:idx]
+}
+
+type mdImageItem struct {
+	alt      string
+	dest     string
+	title    string
+	linkDest string
+	pending  bool
+}
+
+// markdownImageItems reports whether a paragraph's inlines contain only
+// standalone images (or linked images [![alt](src)](href)) and whitespace.
+func markdownImageItems(in []parser.Inline) ([]mdImageItem, bool) {
+	var items []mdImageItem
+	for k := 0; k < len(in); k = in[k].Next {
+		n := &in[k]
+		switch n.Kind {
+		case parser.Image:
+			items = append(items, mdImageItem{
+				alt:     parser.PlainText(in[k+1 : n.Next]),
+				dest:    n.Dest,
+				title:   n.Title,
+				pending: n.Pending,
+			})
+		case parser.Link:
+			// Support [![alt](src)](href) paragraphs as clickable images.
+			child, ok := singleImageChild(in, k+1, n.Next)
+			if !ok {
+				return nil, false
+			}
+			child.linkDest = n.Dest
+			items = append(items, child)
+		case parser.SoftBreak, parser.LineBreak:
+		case parser.Text:
+			if strings.TrimSpace(n.Text) != "" {
+				return nil, false
+			}
+		default:
+			return nil, false
+		}
+	}
+	return items, len(items) > 0
+}
+
+func singleImageChild(in []parser.Inline, from, to int) (mdImageItem, bool) {
+	var item mdImageItem
+	found := false
+	for k := from; k < to; k = in[k].Next {
+		n := &in[k]
+		switch n.Kind {
+		case parser.Image:
+			if found {
+				return mdImageItem{}, false
+			}
+			item = mdImageItem{
+				alt:     parser.PlainText(in[k+1 : n.Next]),
+				dest:    n.Dest,
+				title:   n.Title,
+				pending: n.Pending,
+			}
+			found = true
+		case parser.SoftBreak, parser.LineBreak:
+		case parser.Text:
+			if strings.TrimSpace(n.Text) != "" {
+				return mdImageItem{}, false
+			}
+		default:
+			return mdImageItem{}, false
+		}
+	}
+	return item, found
+}
+
+// previewMarkdownImage returns the cached entry for dest, starting an async
+// load on first sight.
+func (a *App) previewMarkdownImage(c *ui.Context, pv *linkPreview, dest string) *previewImageEntry {
+	if v, ok := pv.mdImages.Load(dest); ok {
+		return v.(*previewImageEntry)
+	}
+	entry := &previewImageEntry{state: previewImageLoading}
+	kind, clean := parseMarkdownAssetDest(dest)
+	switch kind {
+	case mdDestIgnore:
+		entry.state = previewImageError
+		entry.errText = locales.PreviewImageUnsupported()
+		entry.errIcon = "circle-alert"
+		entry.errWarn = true
+		v, _ := pv.mdImages.LoadOrStore(dest, entry)
+		return v.(*previewImageEntry)
+	case mdDestExternal:
+		lower := strings.ToLower(clean)
+		entry.state = previewImageError
+		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+			entry.external = clean
+			entry.errText = locales.PreviewImageExternal()
+			entry.errIcon = "globe"
+			entry.errWarn = true
+		} else {
+			entry.errText = locales.PreviewImageUnsupported()
+			entry.errIcon = "circle-alert"
+			entry.errWarn = true
+		}
+		v, _ := pv.mdImages.LoadOrStore(dest, entry)
+		return v.(*previewImageEntry)
+	case mdDestUnsupported:
+		entry.state = previewImageError
+		entry.errText = locales.PreviewImageUnsupported()
+		entry.errIcon = "circle-alert"
+		entry.errWarn = true
+		v, _ := pv.mdImages.LoadOrStore(dest, entry)
+		return v.(*previewImageEntry)
+	}
+
+	v, loaded := pv.mdImages.LoadOrStore(dest, entry)
+	entry = v.(*previewImageEntry)
+	if !loaded {
+		services := c.Services()
+		go a.loadPreviewMarkdownImage(pv, entry, clean, services)
+	}
+	return entry
+}
+
+func (a *App) loadPreviewMarkdownImage(pv *linkPreview, entry *previewImageEntry, cleanDest string, services ui.Services) {
+	ctx := pv.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	finish := func(fn func()) {
+		if ctx.Err() != nil {
+			return
+		}
+		entry.mu.Lock()
+		fn()
+		entry.mu.Unlock()
+		services.Invalidate()
+	}
+	fail := func(icon string, warn bool, msg string) {
+		finish(func() {
+			entry.state = previewImageError
+			entry.errIcon = icon
+			entry.errWarn = warn
+			entry.errText = msg
+		})
+	}
+
+	if pv.isRemote() {
+		a.loadRemoteMarkdownImage(ctx, pv, cleanDest, finish, fail, entry)
+		return
+	}
+	a.loadLocalMarkdownImage(pv, cleanDest, finish, fail, entry)
+}
+
+func (a *App) loadRemoteMarkdownImage(
+	ctx context.Context,
+	pv *linkPreview,
+	cleanDest string,
+	finish func(func()),
+	fail func(icon string, warn bool, msg string),
+	entry *previewImageEntry,
+) {
+	remotePath := resolveRemoteRelative(pv.displayPath, cleanDest)
+	if remotePath == "" || isUnsafeLocalPath(remotePath) {
+		fail("circle-alert", true, locales.PreviewUnsafePathDetail())
+		return
+	}
+	p := pv.originPane
+	if p == nil || p.host == nil || !transfersFiles(p) {
+		fail("circle-alert", false, locales.PreviewRemoteUnsupported(pv.hostLabel))
+		return
+	}
+	c := p.host.current()
+	if c == nil {
+		fail("wifi-off", false, locales.PreviewRemoteOffline(pv.hostLabel))
+		return
+	}
+	if pv.imgSem != nil {
+		select {
+		case pv.imgSem <- struct{}{}:
+			defer func() { <-pv.imgSem }()
+		case <-ctx.Done():
+			return
+		}
+	}
+	// Re-check host connection after waiting for a concurrency slot.
+	c = p.host.current()
+	if c == nil {
+		fail("wifi-off", false, locales.PreviewRemoteOffline(pv.hostLabel))
+		return
+	}
+	rc, ans, err := c.GetFile(ctx, p.SID, remotePath)
+	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		icon, msg := formatRemoteAssetError(pv.hostLabel, err)
+		fail(icon, false, msg)
+		return
+	}
+	defer rc.Close()
+
+	if ans.Size > previewMaxImageBytes {
+		fail("circle-alert", true, locales.PreviewImageTooLarge(byteSize(ans.Size), byteSize(previewMaxImageBytes)))
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(rc, previewMaxImageBytes+1))
+	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		icon, msg := formatRemoteAssetError(pv.hostLabel, err)
+		fail(icon, false, msg)
+		return
+	}
+	if int64(len(data)) > previewMaxImageBytes {
+		fail("circle-alert", true, locales.PreviewImageTooLarge(byteSize(int64(len(data))), byteSize(previewMaxImageBytes)))
+		return
+	}
+	img, err := decodePreviewImage(data, remotePath)
+	if err != nil {
+		fail("circle-alert", true, locales.PreviewImageFailedTitle()+": "+err.Error())
+		return
+	}
+	w, h := ui.ImageSize(img)
+	finish(func() {
+		entry.state = previewImageReady
+		entry.src = img
+		entry.w, entry.h = w, h
+	})
+}
+
+func (a *App) loadLocalMarkdownImage(
+	pv *linkPreview,
+	cleanDest string,
+	finish func(func()),
+	fail func(icon string, warn bool, msg string),
+	entry *previewImageEntry,
+) {
+	if pv.localPath == "" {
+		fail("circle-alert", false, locales.PreviewUnreadableTitle())
+		return
+	}
+	target := cleanDest
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(pv.localPath), filepath.FromSlash(cleanDest))
+	}
+	if isUnsafeLocalPath(target) {
+		fail("circle-alert", true, locales.PreviewUnsafePathDetail())
+		return
+	}
+	fi, err := os.Stat(target)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			fail("circle-alert", false, locales.PreviewNotFoundTitle())
+			return
+		}
+		fail("circle-alert", false, locales.PreviewUnreadableTitle()+": "+shortFSError(err))
+		return
+	}
+	if fi.IsDir() {
+		fail("circle-alert", false, locales.PreviewUnreadableTitle())
+		return
+	}
+	if fi.Size() > previewMaxImageBytes {
+		fail("circle-alert", true, locales.PreviewImageTooLarge(byteSize(fi.Size()), byteSize(previewMaxImageBytes)))
+		return
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		fail("circle-alert", false, locales.PreviewUnreadableTitle()+": "+shortFSError(err))
+		return
+	}
+	img, err := decodePreviewImage(data, target)
+	if err != nil {
+		fail("circle-alert", true, locales.PreviewImageFailedTitle()+": "+err.Error())
+		return
+	}
+	w, h := ui.ImageSize(img)
+	finish(func() {
+		entry.state = previewImageReady
+		entry.src = img
+		entry.w, entry.h = w, h
+	})
+}
+
+func formatRemoteAssetError(hostLabel string, err error) (icon string, msg string) {
+	if rex.Lost(err) {
+		return "wifi-off", locales.PreviewRemoteOffline(hostLabel)
+	}
+	if rex.Folder(err) {
+		return "circle-alert", locales.PaneDownloadFolder()
+	}
+	raw := strings.TrimPrefix(err.Error(), "rex: ")
+	lower := strings.ToLower(raw)
+	switch {
+	case strings.Contains(lower, "no such file"),
+		strings.Contains(lower, "does not exist"),
+		strings.Contains(lower, "cannot find the file"),
+		strings.Contains(lower, "cannot find the path"):
+		return "circle-alert", locales.PreviewNotFoundTitle()
+	case strings.Contains(lower, "permission denied"),
+		strings.Contains(lower, "access is denied"):
+		return "circle-alert", locales.PreviewUnreadableTitle()
+	default:
+		return "circle-alert", raw
+	}
+}
+
+func (a *App) renderPreviewMarkdownBlock(c *ui.Context, k *colors, pv *linkPreview, d *parser.Document, i int, maxW float32) bool {
+	if d.Block(i).Kind != parser.Paragraph {
+		return false
+	}
+	items, ok := markdownImageItems(d.Inlines(i))
+	if !ok {
+		return false
+	}
+	ui.Column(c).Gap(8).AlignSelf(ui.Stretch).Children(func() {
+		for _, item := range items {
+			a.renderPreviewMarkdownImageItem(c, k, pv, item, maxW)
+		}
+	})
+	return true
+}
+
+func (a *App) renderPreviewMarkdownImageItem(c *ui.Context, k *colors, pv *linkPreview, item mdImageItem, maxW float32) {
+	label := strings.TrimSpace(item.alt)
+	if label == "" {
+		label = pathBaseAny(item.dest)
+	}
+	if label == "" {
+		label = item.dest
+	}
+	if item.pending {
+		a.renderPreviewMarkdownImageCard(c, k, "loader-circle", k.textMuted, label, locales.PreviewImageLoading(), "")
+		return
+	}
+	entry := a.previewMarkdownImage(c, pv, item.dest)
+	entry.mu.Lock()
+	state := entry.state
+	src, w, h := entry.src, entry.w, entry.h
+	errText, errIcon, errWarn, external := entry.errText, entry.errIcon, entry.errWarn, entry.external
+	entry.mu.Unlock()
+
+	switch state {
+	case previewImageLoading:
+		icon := "loader-circle"
+		msg := locales.PreviewImageLoading()
+		if pv.isRemote() {
+			icon = "cloud-download"
+			msg = locales.PreviewImageRemoteLoading(pv.hostLabel)
+		}
+		a.renderPreviewMarkdownImageCard(c, k, icon, k.textMuted, label, msg, "")
+
+	case previewImageReady:
+		dw, dh := fitImageSize(w, h, maxW, maxW*3)
+		if src == nil || dw <= 0 || dh <= 0 {
+			a.renderPreviewMarkdownImageCard(c, k, "circle-alert", k.attention, label, locales.PreviewImageFailedTitle(), "")
+			return
+		}
+		if item.linkDest != "" {
+			box := ui.Column(c).Cursor(ui.CursorPointer).Role(ui.RoleLink).Label(label)
+			if item.title != "" {
+				box.Tooltip(item.title)
+			}
+			if box.Clicked() {
+				a.openPreviewMarkdownLink(pv, item.linkDest)
+			}
+			box.Children(func() {
+				ui.Image(c, src).Size(dw, dh).Radius(radiusS).Label(label)
+			})
+			return
+		}
+		img := ui.Image(c, src).Size(dw, dh).Radius(radiusS).Label(label)
+		if item.title != "" {
+			img.Tooltip(item.title)
+		}
+
+	case previewImageError:
+		iconCol := k.danger
+		if external != "" {
+			iconCol = k.textMuted
+		} else if errWarn {
+			iconCol = k.attention
+		}
+		a.renderPreviewMarkdownImageCard(c, k, cmp.Or(errIcon, "circle-alert"), iconCol, label, errText, external)
+	}
+}
+
+func (a *App) renderPreviewMarkdownImageCard(c *ui.Context, k *colors, icon string, iconCol ui.Color, title, detail, externalURL string) {
+	card := ui.Row(c).Padding(8, 10).Gap(8).Radius(radiusS).
+		Background(k.hover).Border(1, k.panelBorder).AlignItems(ui.Center).AlignSelf(ui.Stretch)
+	if externalURL != "" {
+		card.Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(title).Tooltip(externalURL)
+		if card.Clicked() {
+			a.openExternal(externalURL)
+		}
+	} else {
+		card.Role(ui.RoleImage).Label(title)
+	}
+	card.Children(func() {
+		glyphIcon(c, icon, 14, iconCol)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, title).FontSize(fontSubhead).FontWeight(500).TextColor(k.text).
+				SingleLine().Ellipsis("…")
+			if detail != "" {
+				ui.Text(c, detail).FontSize(fontFootnote).TextColor(k.textMuted).LineHeight(1.3)
+			}
+		})
+	})
 }
 
 // openPreviewExternal hands the currently previewed local file to the system
@@ -693,6 +1244,9 @@ func (a *App) closePreview() {
 	pv := a.preview
 	if pv == nil {
 		return
+	}
+	if pv.cancel != nil {
+		pv.cancel()
 	}
 	a.preview = nil
 	target := pv.originPane
@@ -950,6 +1504,10 @@ func (a *App) linkPreviewReadyBody(c *ui.Context, k *colors, pv *linkPreview, pa
 			})
 		case previewMarkdown:
 			pv.md.Theme = pv.previewMarkdownTheme(k)
+			maxW := max(panelW-28, 160)
+			pv.md.Block = func(c *ui.Context, d *parser.Document, i int) bool {
+				return a.renderPreviewMarkdownBlock(c, k, pv, d, i, maxW)
+			}
 			ui.Column(c).Padding(12, 14).Children(func() {
 				markdown.View(c, pv.text, &pv.md)
 			})
