@@ -1959,6 +1959,48 @@
   "@remoteDirectFleetQRHint": {
     "description": "Hint above the one-scan Relay Fleet QR code."
   },
+  "remoteDirectQRAddress": "QR pairing address",
+  "@remoteDirectQRAddress": {
+    "description": "Label showing the exact host:port written into pairing QR codes on Settings › Server and in the pairing QR dialog."
+  },
+  "remoteDirectPairAddrMode": "Pairing address",
+  "@remoteDirectPairAddrMode": {
+    "description": "Row label for choosing whether pairing QR codes use the Relay URL or a custom domain or IP."
+  },
+  "remoteDirectPairAddrSame": "Use Relay URL",
+  "@remoteDirectPairAddrSame": {
+    "description": "Segmented control option: write the Relay URL into pairing QR codes."
+  },
+  "remoteDirectPairAddrCustom": "Custom",
+  "@remoteDirectPairAddrCustom": {
+    "description": "Segmented control option: write a custom domain (DDNS) or IP URL into pairing QR codes."
+  },
+  "remoteDirectPairURL": "Custom pairing URL",
+  "@remoteDirectPairURL": {
+    "description": "Field label: optional relay URL (domain or IP) written into Relay Fleet and single-host pairing QR codes."
+  },
+  "remoteDirectPairAddrNote": "DDNS domains suit dynamic public IPs; a static IP also works directly. Saving applies the chosen address to both Relay Fleet and single-host QR codes.",
+  "@remoteDirectPairAddrNote": {
+    "description": "Concise guidance under the pairing QR address selector on Settings › Server."
+  },
+  "remoteDirectPairAddrUnsaved": "Unsaved QR address: {address}",
+  "@remoteDirectPairAddrUnsaved": {
+    "description": "Preview hint shown when the edited relay pairing address differs from the saved one.",
+    "placeholders": {
+      "address": {
+        "type": "String",
+        "example": "relay.example.com:7443"
+      }
+    }
+  },
+  "remoteDirectAddrDomain": "Domain",
+  "@remoteDirectAddrDomain": {
+    "description": "Badge label indicating the pairing QR address uses a domain name such as DDNS."
+  },
+  "remoteDirectAddrIP": "IP",
+  "@remoteDirectAddrIP": {
+    "description": "Badge label indicating the pairing QR address uses a numeric IP address."
+  },
   "remoteApiTitle": "Local API",
   "@remoteApiTitle": {
     "description": "Title of the server page's group that tells Rex's API gateway's revisions and version and lists where it takes connections on this machine, as Rex's Developer page's Local API."

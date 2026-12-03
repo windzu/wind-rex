@@ -176,6 +176,21 @@ func qrImage(s string) ui.ImageSource {
 	return img
 }
 
+// pairAddrKindBadge draws a compact pill marking whether a pairing QR address
+// uses a domain name (such as DDNS) or a numeric IP address. Uses k.textMuted
+// and k.accent so contrast holds on both opaque Settings cards and glass panels.
+func pairAddrKindBadge(c *ui.Context, k *colors, isIP bool) {
+	if isIP {
+		ui.Box(c).Radius(radiusS).Background(k.panel).Border(1, k.panelBorder).Padding(2, 8).Shrink(0).Children(func() {
+			ui.Text(c, locales.RemoteDirectAddrIP()).FontSize(fontCaption).FontWeight(600).TextColor(k.textMuted)
+		})
+		return
+	}
+	ui.Box(c).Radius(radiusS).Background(k.panelSel).Padding(2, 8).Shrink(0).Children(func() {
+		ui.Text(c, locales.RemoteDirectAddrDomain()).FontSize(fontCaption).FontWeight(600).TextColor(k.accent)
+	})
+}
+
 // pairQRCode draws a pairing code: a scanner expects the white behind it,
 // inside the panel's corner radius.
 func pairQRCode(c *ui.Context, img ui.ImageSource, label string) {
@@ -272,7 +287,20 @@ func hostPairQRSheet(c *ui.Context, k *colors, page *hostPairQR) {
 			pairQRCode(c, activeImg, title)
 			// The pairing token / relay secret stays in the code and the copy, off the screen.
 			shown, _, _ := strings.Cut(activeAddr, "#")
-			ui.Text(c, shown).Font(monoFamily()).FontSize(fontSubhead).TextColor(k.text).SingleLine().Label(shown)
+			if qrHostPort := rexapi.PairAddressHostPort(activeAddr); qrHostPort != "" {
+				ui.Column(c).Gap(4).Padding(8, 12).Radius(radiusM).Background(k.panel).Border(1, k.panelBorder).Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, locales.RemoteDirectQRAddress()).FontSize(fontCaption).FontWeight(600).TextColor(k.textMuted).Grow(1).MinWidth(0)
+						pairAddrKindBadge(c, k, rexapi.URLHostIsIP(activeAddr))
+					})
+					ui.Text(c, qrHostPort).Font(monoFamily()).FontSize(fontBody).FontWeight(600).TextColor(k.text).SingleLine().Ellipsis("…").Selectable().Label(qrHostPort)
+					if shown != "" {
+						ui.Text(c, shown).Font(monoFamily()).FontSize(fontCaption).TextColor(k.textMuted).SingleLine().Ellipsis("…").Tooltip(shown).Label(shown)
+					}
+				})
+			} else if shown != "" {
+				ui.Text(c, shown).Font(monoFamily()).FontSize(fontSubhead).TextColor(k.text).SingleLine().Label(shown)
+			}
 		default:
 			ui.Text(c, locales.HostsRexQRUnavailable()).FontSize(fontCallout).TextColor(k.textMuted).LineHeight(1.35)
 		}

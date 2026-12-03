@@ -569,3 +569,196 @@ func TestDirectRelayFleetControlsAndQRTabs(t *testing.T) {
 		t.Error("QR sheet stayed open after RelayTrust was turned off")
 	}
 }
+
+// TestDirectRelayPairAddressSelection verifies IP-only relay pairing, switching
+// between Domain (DDNS) and IP pairing addresses in Settings › Server, exact
+// host:port display matching both Relay Fleet (#r=) and This Host (#k=) QR
+// payloads, credential/pin preservation, and refusal of invalid custom URLs.
+func TestDirectRelayPairAddressSelection(t *testing.T) {
+	isolateSettings(t, "")
+	registerFonts()
+	t.Setenv("GOREX_DIR", t.TempDir())
+	t.Cleanup(stopRemotePoll)
+	qr := remoteUI.pairQR
+	t.Cleanup(func() { remoteUI.pairQR = qr })
+
+	const (
+		secret = "test-relay-secret-pair"
+		pin    = "an5ZArj8H5A9Xvdo174igXtA3zF8Uz6G0te-EkPK8rg"
+	)
+	dir := rexapi.StateDir()
+	if err := rexapi.SaveDirect(dir, rexapi.DirectConfig{
+		Enabled:      true,
+		RelayURL:     "https://203.0.113.10:7443",
+		RelaySecret:  secret,
+		RelayCertPin: pin,
+		HostName:     "alice-laptop",
+		RelayTrust:   true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	orig, err := rexapi.LoadDirect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := &App{}
+	settingsUI.section = "server"
+	fetchDirect()
+	remoteUI.directStatus = rexapi.DirectStatus{Running: true, RelayConnected: true}
+
+	tt := ui.NewTester(a.settingsView, 780, 2600)
+	tt.Frame()
+
+	// 1. IP-only config displays exact IP:port, IP badge, and DDNS/static-IP guidance.
+	for _, want := range []string{
+		locales.RemoteDirectQRAddress(),
+		"203.0.113.10:7443",
+		locales.RemoteDirectAddrIP(),
+		locales.RemoteDirectPairAddrMode(),
+		locales.RemoteDirectPairAddrSame(),
+		locales.RemoteDirectPairAddrCustom(),
+		locales.RemoteDirectPairAddrNote(),
+	} {
+		if !tt.HasText(want) {
+			t.Errorf("IP-only server view missing %q in %q", want, tt.Texts())
+		}
+	}
+
+	// Open QR sheet and check both Fleet (#r=) and This Host (#k=) match IP:port without leaking secrets.
+	if err := tt.Click(locales.RemoteDirectRelayQR()); err != nil {
+		t.Fatalf("%v; texts %q", err, tt.Texts())
+	}
+	tt.Frame()
+	tt.Frame()
+	page := remoteUI.pairQR
+	if page == nil || page.fleetImage == nil || page.image == nil {
+		t.Fatalf("IP-only QR dialog did not open with both tabs: %+v", page)
+	}
+	if rexapi.PairAddressHostPort(page.fleetAddress) != "203.0.113.10:7443" ||
+		rexapi.PairAddressHostPort(page.address) != "203.0.113.10:7443" {
+		t.Fatalf("IP-only QR payloads mismatch: fleet=%q host=%q", page.fleetAddress, page.address)
+	}
+	if !strings.Contains(page.fleetAddress, "&p="+pin) || !strings.Contains(page.address, "p="+pin) {
+		t.Fatalf("IP-only QR missing cert pin: fleet=%q host=%q", page.fleetAddress, page.address)
+	}
+	if !tt.HasText("203.0.113.10:7443") || !tt.HasText(locales.RemoteDirectAddrIP()) {
+		t.Errorf("IP-only Fleet QR tab missing address/badge in %q", tt.Texts())
+	}
+	for _, s := range tt.Texts() {
+		if strings.Contains(s, secret) || strings.Contains(s, orig.Token) {
+			t.Errorf("IP-only QR leaked secret: %q", s)
+		}
+	}
+	if err := tt.Click(locales.HostsRexQRClose()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	// 2. Switch to Custom DDNS domain, check unsaved preview, save, and verify both QR tabs update.
+	if err := tt.Click(locales.RemoteDirectPairAddrCustom()); err != nil {
+		t.Fatalf("%v; texts %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if !remoteUI.directRelayPairCustom || !tt.HasText(locales.RemoteDirectPairURL()) {
+		t.Fatalf("Custom mode did not reveal pairing URL field; custom=%v texts=%q", remoteUI.directRelayPairCustom, tt.Texts())
+	}
+	remoteUI.directRelayPairURL = "https://ddns.example.com:7443"
+	remoteUI.directEdited = true
+	tt.Frame()
+	if !tt.HasText(locales.RemoteDirectPairAddrUnsaved("ddns.example.com:7443")) {
+		t.Errorf("missing unsaved QR address preview in %q", tt.Texts())
+	}
+
+	saveLabel := locales.RemoteDirectTitle() + ": " + locales.RemoteLanSave()
+	if err := tt.Click(saveLabel); err != nil {
+		t.Fatalf("%v; texts %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if remoteUI.directErr != "" || remoteUI.directEdited {
+		t.Fatalf("saving custom domain pairing URL failed: err=%q edited=%v", remoteUI.directErr, remoteUI.directEdited)
+	}
+	savedDom, err := rexapi.LoadDirect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if savedDom.RelayURL != "https://203.0.113.10:7443" || savedDom.RelayPairURL != "https://ddns.example.com:7443" {
+		t.Fatalf("saved domain config = %+v", savedDom)
+	}
+	if savedDom.Token != orig.Token || savedDom.HostID != orig.HostID || savedDom.RelaySecret != secret || savedDom.RelayCertPin != pin {
+		t.Fatalf("saving custom domain altered credentials: got %+v, want token=%q hostID=%q", savedDom, orig.Token, orig.HostID)
+	}
+	if !tt.HasText("ddns.example.com:7443") || !tt.HasText(locales.RemoteDirectAddrDomain()) {
+		t.Errorf("server page missing saved domain QR address or badge in %q", tt.Texts())
+	}
+
+	// Open QR dialog: both Relay Fleet (#r=) and This Host (#k=) now carry ddns.example.com:7443 + secret + pin.
+	if err := tt.Click(locales.RemoteDirectRelayQR()); err != nil {
+		t.Fatalf("%v; texts %q", err, tt.Texts())
+	}
+	tt.Frame()
+	tt.Frame()
+	page = remoteUI.pairQR
+	if page == nil || !strings.HasPrefix(page.fleetAddress, "https://ddns.example.com:7443/#r="+secret+"&p="+pin) ||
+		!strings.HasPrefix(page.address, "https://ddns.example.com:7443/h/"+orig.HostID+"/#") {
+		t.Fatalf("domain QR payloads wrong: fleet=%q host=%q", page.fleetAddress, page.address)
+	}
+	if !strings.Contains(page.address, "k="+orig.Token) || !strings.Contains(page.address, "p="+pin) {
+		t.Fatalf("domain This Host QR missing token/pin: %q", page.address)
+	}
+	if !tt.HasText("ddns.example.com:7443") || !tt.HasText(locales.RemoteDirectAddrDomain()) {
+		t.Errorf("Fleet QR dialog missing domain address/badge in %q", tt.Texts())
+	}
+	if err := tt.Click(locales.RemoteDirectQRTabHost()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("ddns.example.com:7443") || !tt.HasText(locales.RemoteDirectAddrDomain()) {
+		t.Errorf("This Host QR tab missing domain address/badge in %q", tt.Texts())
+	}
+	for _, s := range tt.Texts() {
+		if strings.Contains(s, secret) || strings.Contains(s, orig.Token) {
+			t.Errorf("domain QR leaked secret: %q", s)
+		}
+	}
+	if err := tt.Click(locales.HostsRexQRClose()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	// 3. Invalid custom pairing URL (with secret fragment) is rejected without overwriting saved config.
+	remoteUI.directRelayPairURL = "https://ddns.example.com:7443/#r=oops"
+	remoteUI.directEdited = true
+	tt.Frame()
+	if err := tt.Click(saveLabel); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if remoteUI.directErr == "" || !tt.HasText(remoteUI.directErr) {
+		t.Fatalf("invalid custom pairing URL was not refused: err=%q", remoteUI.directErr)
+	}
+	if still, _ := rexapi.LoadDirect(dir); still.RelayPairURL != "https://ddns.example.com:7443" {
+		t.Fatalf("invalid save overwrote RelayPairURL: %+v", still)
+	}
+
+	// 4. Switch back to Relay URL (IP) and persist: clears RelayPairURL and restores IP in both QR tabs.
+	if err := tt.Click(locales.RemoteDirectPairAddrSame()); err != nil {
+		t.Fatalf("%v; texts %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if err := tt.Click(saveLabel); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	savedBack, err := rexapi.LoadDirect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if savedBack.RelayPairURL != "" || savedBack.Token != orig.Token || savedBack.RelaySecret != secret || savedBack.RelayCertPin != pin {
+		t.Fatalf("switching back to Relay URL produced %+v", savedBack)
+	}
+	if !tt.HasText("203.0.113.10:7443") || !tt.HasText(locales.RemoteDirectAddrIP()) {
+		t.Errorf("switching back did not restore IP QR address in %q", tt.Texts())
+	}
+}
