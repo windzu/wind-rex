@@ -1,6 +1,15 @@
 # Install to ~/.config/systemd/user/windrex-relay.service, then run:
 #   systemctl --user daemon-reload
 #   systemctl --user enable --now windrex-relay
+#
+# Optional environment overrides in ~/.config/windrex-relay/env:
+#   WINDREX_RELAY_LISTEN=:7443
+#   WINDREX_RELAY_DATA_DIR=/path/to/windrex-relay
+#   WINDREX_RELAY_HOSTS=relay.example.com
+#   WINDREX_RELAY_CERT=/path/to/fullchain.pem
+#   WINDREX_RELAY_KEY=/path/to/privkey.pem
+#   WINDREX_RELAY_HTTP=false
+#   WINDREX_RELAY_SECRET=<shared-registration-secret>
 [Unit]
 Description=WindRex stateless relay server (user)
 After=network-online.target
@@ -9,8 +18,9 @@ Wants=network-online.target
 [Service]
 Type=simple
 Environment=WINDREX_RELAY_LISTEN=:7443
+Environment=WINDREX_RELAY_DATA_DIR=%h/.config/windrex-relay
 EnvironmentFile=-%h/.config/windrex-relay/env
-ExecStart=%h/.local/bin/windrex-relay -listen ${WINDREX_RELAY_LISTEN} -data-dir %h/.config/windrex-relay
+ExecStart=%h/.local/bin/windrex-relay
 Restart=on-failure
 RestartSec=2
 
