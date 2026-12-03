@@ -1,5 +1,7 @@
 # WindRex
 
+> **Deploying or configuring WindRex for an end user** (VPS relay, multiple Linux/macOS hosts, and iPhone pairing)? Follow [`docs/AGENT-SETUP.md`](docs/AGENT-SETUP.md) instead of the contributor rules below.
+
 Rules an agent cannot read from the code. Keep each line one that prevents a real mistake; put lessons in `docs/lessons.md`, procedures in skills or `docs/`, and machine-specific notes outside the repo.
 
 ## Commands

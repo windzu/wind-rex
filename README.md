@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  English · <a href="README.zh-CN.md">简体中文</a>
+  English · <a href="README.zh-CN.md">简体中文</a> · <a href="docs/SETUP.md">Deployment Guide</a> · <a href="docs/AGENT-SETUP.md">AI Agent Setup Runbook</a>
 </p>
 
 ---
@@ -83,9 +83,12 @@ flowchart LR
 
 ## Quick Start &amp; Installation
 
-> **Note on CLI naming:** A local binary built with `go build -o build/wind-rex .` can be invoked directly as `./build/wind-rex`. Inside terminals launched by WindRex, the injected shim on `PATH` still uses the inherited `gorex` command name (`docs/REF-001-cli.md`).
+> **Setting up multiple devices, a VPS relay, and iPhone?**
+> - **For humans:** Follow the complete step-by-step guide in [`docs/SETUP.md`](docs/SETUP.md) (systemd units, reverse-proxy configs, firewall ports, one-scan Relay Fleet, and Xcode signing onto your own iPhone).
+> - **For AI agents:** Point Claude Code, Codex, Antigravity, or any ops agent at [`docs/AGENT-SETUP.md`](docs/AGENT-SETUP.md).
+> - **CLI naming:** The headless Linux binary is `windrex-server`; the desktop app injects a `gorex` shim on `PATH` inside its terminals (`docs/REF-001-cli.md`). Both share identical `rexapi direct ...` subcommands.
 
-### 1. Start a Host (macOS Desktop or Linux Server)
+### 1. Start a Host (macOS Desktop or Headless Linux Server)
 
 iOS and Web are remote clients—you need at least one running WindRex host (your Mac or a Linux machine).
 
@@ -104,73 +107,86 @@ go tool mygo dev -background
 go tool mygo build -sign -
 ```
 
-**Linux Headless Session Server (from source):**
+**Linux Headless Session Server (`windrex-server`, ~17 MB, zero GUI dependencies, [`NET-006`](docs/NET-006-headless-server.md)):**
 
 ```sh
 git clone https://github.com/windzu/wind-rex.git
 cd wind-rex
-go build -o build/wind-rex .
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o build/windrex-server ./cmd/windrex-server
 
-# Start the persistent session server (use GOREX_DIR to isolate state if desired)
-./build/wind-rex -server
+# Start the persistent session server (or install packaging/linux/windrex-server*.service)
+./build/windrex-server server start
+./build/windrex-server server status
 ```
 
-For systemd installation and multi-client Linux servers, see [`docs/REF-004-shared-server.md`](docs/REF-004-shared-server.md).
+For systemd persistence (`user` and `system` units), offline `libghostty-vt.so` placement, and checksum-verified `scripts/install-server.sh`, see [`docs/SETUP.md`](docs/SETUP.md#3-step-2--set-up--register-your-hosts-linux-servers--macs) and [`docs/REF-004-shared-server.md`](docs/REF-004-shared-server.md).
 
-> **Upgrading a running server:** Never kill a running server to upgrade it. Run `<new-binary> server upgrade` to replace the server in place while keeping every shell and terminal screen alive.
+> **Upgrading a running server:** Never kill a running server to upgrade it. Replace the binary and run `windrex-server server upgrade` (or `systemctl reload windrex-server`) to hand off every shell and terminal screen in place.
 
-### 2. Expose the Host for iPhone / iPad Pairing (`NET-005`)
+### 2. Connect One or Many Hosts (Relay Fleet or Direct TLS)
 
-Choose **Option A** if your host is reachable on a public IP or home router port forward, or **Option B** if your host is behind NAT.
+Choose **Option A** if you have multiple hosts or hosts behind NAT (recommended—includes **one-scan Relay Fleet auto-discovery** [`NET-010`](docs/NET-010-relay-fleet-discovery.md) and **automatic LAN direct upgrade** [`NET-011`](docs/NET-011-lan-direct-upgrade.md)), or **Option B** for a single host with a public IP / port forward.
 
-#### Option A — Direct TLS (Public IP / Port Forward)
+#### Option A — Self-Hosted Stateless Relay Fleet (`windrex-relay`, Behind NAT &amp; Multi-Host)
 
-```sh
-# Starts a TLS listener on :7443 with a 256-bit Bearer token and self-signed cert
-# (or pass --cert FILE --key FILE for a CA-signed certificate), and prints a QR code.
-./build/wind-rex rexapi direct on \
-  --listen :7443 \
-  --public https://203.0.113.10:7443
-```
-
-#### Option B — Self-Hosted Stateless Relay (`windrex-relay`, Behind NAT)
-
-1. Build and run `windrex-relay` on any reachable VPS or router:
+1. Build and run `windrex-relay` on any reachable VPS (see [`docs/SETUP.md`](docs/SETUP.md#2-step-1--deploy-the-stateless-relay-windrex-relay-on-a-vps) for systemd, Let's Encrypt `-cert`/`-key`, and Caddy/Nginx `-http` configs):
 
    ```sh
-   go build -o build/windrex-relay ./cmd/windrex-relay
+   CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o build/windrex-relay ./cmd/windrex-relay
    ./build/windrex-relay \
      -listen :7443 \
      -hosts relay.example.com \
      -secret "replace-with-shared-secret"
    ```
 
-   On startup, `windrex-relay` prints its self-signed TLS certificate SHA-256 pin (omit `-pin` below if using a CA-signed `-cert`/`-key`).
+   On startup, `windrex-relay` prints its self-signed TLS certificate SHA-256 pin (omit `--pin` below if using a CA-signed cert or reverse proxy).
 
-2. Connect your host behind NAT to the relay and display the pairing QR code:
+2. Register **each** host (Linux `windrex-server` or macOS desktop `gorex`) to the relay with a clear `--name` and `--trust-relay`:
 
    ```sh
-   ./build/wind-rex rexapi direct relay \
+   ./build/windrex-server rexapi direct relay \
      --url https://relay.example.com:7443 \
      --pin "<relay-cert-pin>" \
-     --secret "replace-with-shared-secret"
+     --secret "replace-with-shared-secret" \
+     --name "dev-box-1" \
+     --trust-relay
    ```
+
+   Hosts also enable `--lan-direct=true` by default so clients on the same LAN automatically upgrade to direct TLS (&lt;15 ms) and fall back to the relay when away ([`NET-011`](docs/NET-011-lan-direct-upgrade.md)).
+
+3. Print **one** Relay Fleet QR code (`#r=`) from any registered host (or **Settings › Server › Connect iPhone → Relay Fleet** on Desktop):
+
+   ```sh
+   ./build/windrex-server rexapi direct fleet-qr --label "My Lab"
+   ```
+
+#### Option B — Single Host Direct TLS (Public IP / Port Forward)
+
+```sh
+# Starts a TLS listener on :7443 with a 256-bit Bearer token and self-signed cert
+# (or pass --cert FILE --key FILE for a CA-signed certificate), and prints a #k= QR code.
+./build/windrex-server rexapi direct on \
+  --listen :7443 \
+  --public https://203.0.113.10:7443 \
+  --name "dev-box-1"
+```
 
 Useful management commands:
 
 ```sh
-./build/wind-rex rexapi direct status   # inspect listener / relay connection state
-./build/wind-rex rexapi direct qr       # reprint the pairing URL and QR code
-./build/wind-rex rexapi direct rotate   # rotate the 256-bit pairing token
-./build/wind-rex rexapi direct off      # disable direct / relay access
+./build/windrex-server rexapi direct status     # inspect listener / relay / LAN direct state
+./build/windrex-server rexapi direct fleet-qr   # print one-scan Relay Fleet QR (#r=...)
+./build/windrex-server rexapi direct qr         # print single-host pairing QR (#k=...)
+./build/windrex-server rexapi direct rotate     # rotate this host's 256-bit pairing token
+./build/windrex-server rexapi direct off        # disable direct / relay access
 ```
 
 WindRex also retains LAN pairing (`docs/REF-005-rex-api.md`); built-in Tailscale, tailcat, and Hotspot Share were removed across all clients in [`docs/NET-009-remove-tailscale.md`](docs/NET-009-remove-tailscale.md).
 
 ### 3. Pair &amp; Connect from iOS, Desktop, or Web
 
-- **iPhone / iPad**: Open **WindRex → Remote Hosts → Add Host**, scan the QR code (or paste the `https://.../#k=<token>&p=<cert_pin>&n=alice-laptop` URL). The Bearer token is stored in Keychain and the certificate pin is verified on every TLS handshake.
-- **Desktop to Desktop**: Open **Settings › Remote Hosts → Add Remote Host…** and paste the host's Direct TLS or Relay pairing URL.
+- **iPhone / iPad**: To build onto your own physical iPhone with your own Apple ID / Developer Team (updating Bundle ID &amp; App Group), follow [`docs/SETUP.md`](docs/SETUP.md#5a-build--install-windrex-on-your-physical-iphone-from-source). Then open **WindRex → Add Host → Scan QR Code** and scan either the **Relay Fleet** (`#r=`) QR (imports all online hosts automatically and auto-syncs new ones on pull-to-refresh) or a single-host (`#k=`) QR.
+- **Desktop to Desktop**: Open **Settings › Remote Hosts → Add Remote Host…** and paste either a **Relay Fleet** (`#r=`) URL (click **Add All** under **Relay Fleets**) or a single-host (`#k=`) URL.
 - **Web Client**: Start the web app (`cd web && npm ci && npm run dev`), open the local URL in your browser, and add your host gateway URL in **Settings › Hosts** (or pass `?host=<gateway-url>`). Set `WINDREX_WEB_ORIGIN` on the host if deploying the web client to a custom origin.
 
 ## Essential Desktop Shortcuts
@@ -219,8 +235,9 @@ The iOS bundle ID is `wiki.wind.windrex`. Its widget extension is `wiki.wind.win
 | Path | Responsibility |
 |---|---|
 | `main.go` | Desktop app entry point, CLI subcommands, and `-server` mode |
+| `cmd/windrex-server/main.go` | Standalone headless Linux session server, gateway, and admin CLI (`NET-006`) |
+| `cmd/windrex-relay/main.go` | Standalone stateless TLS reverse-proxy relay for hosts behind NAT (`NET-005`, `NET-008`, `NET-010`) |
 | `ios/GoRex/GoRexApp.swift` | iOS / iPadOS SwiftUI app, Ghostty Metal terminal, Live Activities, and Widgets |
-| `cmd/windrex-relay/main.go` | Standalone stateless TLS reverse-proxy relay for hosts behind NAT |
 | `internal/rex` | Persistent session server: PTYs, headless `libghostty-vt`, OSC 7501 status, socket protocol |
 | `internal/rexapi` | Rex API gateway (revision 12), Direct TLS listener, outbound relay client, LAN/WebTransport admission |
 | `internal/directrelay` | Binary WebSocket stream multiplexer (`OPEN`/`DATA`/`CLOSE`/`ACK`), relay server, self-signed cert pinning |
@@ -229,9 +246,10 @@ The iOS bundle ID is `wiki.wind.windrex`. Its widget extension is `wiki.wind.win
 
 ### Key Design &amp; Reference Docs
 
-- **Networking &amp; Remote Access**: [`NET-005-direct-relay.md`](docs/NET-005-direct-relay.md) (Direct TLS &amp; stateless relay) · [`NET-009-remove-tailscale.md`](docs/NET-009-remove-tailscale.md) (Tailscale removal) · [`REF-005-rex-api.md`](docs/REF-005-rex-api.md) (Rex API gateway &amp; pairing) · [`NET-003-push-relay.md`](docs/NET-003-push-relay.md) (Live Activity push relay)
+- **Deployment &amp; Agent Setup**: [`SETUP.md`](docs/SETUP.md) (English deployment guide) · [`SETUP.zh-CN.md`](docs/SETUP.zh-CN.md) (中文多设备与中继部署指南) · [`AGENT-SETUP.md`](docs/AGENT-SETUP.md) (AI Agent setup &amp; multi-host deployment runbook)
+- **Networking &amp; Remote Access**: [`NET-005-direct-relay.md`](docs/NET-005-direct-relay.md) (Direct TLS &amp; stateless relay) · [`NET-006-headless-server.md`](docs/NET-006-headless-server.md) (headless Linux server &amp; systemd) · [`NET-007-desktop-direct-client.md`](docs/NET-007-desktop-direct-client.md) (desktop Direct/Relay client) · [`NET-008-relay-discovery.md`](docs/NET-008-relay-discovery.md) (authenticated `/api/hosts`) · [`NET-009-remove-tailscale.md`](docs/NET-009-remove-tailscale.md) (Tailscale removal) · [`NET-010-relay-fleet-discovery.md`](docs/NET-010-relay-fleet-discovery.md) (one-scan Relay Fleet `#r=`) · [`NET-011-lan-direct-upgrade.md`](docs/NET-011-lan-direct-upgrade.md) (automatic LAN direct upgrade) · [`REF-005-rex-api.md`](docs/REF-005-rex-api.md) (Rex API gateway &amp; pairing) · [`NET-003-push-relay.md`](docs/NET-003-push-relay.md) (Live Activity push relay)
 - **Session Server &amp; CLI**: [`REF-006-session-server.md`](docs/REF-006-session-server.md) (headless terminal &amp; recovery) · [`REF-001-cli.md`](docs/REF-001-cli.md) (CLI &amp; agent skill hooks) · [`REF-004-shared-server.md`](docs/REF-004-shared-server.md) (shared Linux systemd server) · [`REF-003-session-size.md`](docs/REF-003-session-size.md) (multi-client sizing)
-- **Workspace &amp; Clients**: [`MOD-002-projects.md`](docs/MOD-002-projects.md) (spaces, hosts &amp; projects) · [`MOD-001-osc-7501.md`](docs/MOD-001-osc-7501.md) (program status protocol) · [`DSK-003-teleport.md`](docs/DSK-003-teleport.md) (pane Teleport) · [`DSK-009-terminal-settings.md`](docs/DSK-009-terminal-settings.md) (Ghostty &amp; terminal settings) · [`REF-007-web-client.md`](docs/REF-007-web-client.md) (Web client)
+- **Workspace &amp; Clients**: [`MOD-002-projects.md`](docs/MOD-002-projects.md) (spaces, hosts &amp; projects) · [`MOD-001-osc-7501.md`](docs/MOD-001-osc-7501.md) (program status protocol) · [`DSK-003-teleport.md`](docs/DSK-003-teleport.md) (pane Teleport) · [`DSK-009-terminal-settings.md`](docs/DSK-009-terminal-settings.md) (Ghostty &amp; terminal settings) · [`DSK-011-link-open-preview.md`](docs/DSK-011-link-open-preview.md) (Side Preview &amp; remote Markdown assets) · [`REF-007-web-client.md`](docs/REF-007-web-client.md) (Web client)
 - **iOS Experience &amp; Design**: [`IOS-006-live-activities.md`](docs/IOS-006-live-activities.md) · [`IOS-010-widgets.md`](docs/IOS-010-widgets.md) · [`IOS-012-background-and-network-changes.md`](docs/IOS-012-background-and-network-changes.md) · [`DESIGN.md`](DESIGN.md)
 
 ## Upstream Attribution &amp; Credits
