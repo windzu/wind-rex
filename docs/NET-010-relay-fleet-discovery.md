@@ -3,12 +3,12 @@ name: NET-010
 description: "WindRex shares a stateless relay fleet with one QR scan (#r=), derives per-host relay tokens with HMAC-SHA256, and adds custom host display names and desktop relay discovery. Use when you change fleet QR URLs, DeriveFleetToken, relay_trust admission, host_name, fleet_auth metadata, or relays.json."
 metadata:
   created: "2026-11-26"
-  updated: "2026-11-27"
+  updated: "2026-12-03"
 ---
 
 # NET-010: One-scan relay fleet auto-discovery
 
-Status: phase 1 built (Go relay, server, CLI, and desktop). iOS client follows in a separate PR.
+Status: built (#60, #61).
 
 This doc defines the one-scan relay fleet pairing URL (`#r=`), deterministic per-host token derivation, `relay_trust` host admission, custom host display names, and desktop relay discovery backed by `relays.json`. It builds on [`NET-005`](NET-005-direct-relay.md), [`NET-007`](NET-007-desktop-direct-client.md), and [`NET-008`](NET-008-relay-discovery.md).
 

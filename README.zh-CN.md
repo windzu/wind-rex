@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · 简体中文
+  <a href="README.md">English</a> · 简体中文 · <a href="docs/SETUP.zh-CN.md">多设备与中继部署指南</a> · <a href="docs/AGENT-SETUP.md">AI Agent 配置手册</a>
 </p>
 
 ---
@@ -83,9 +83,12 @@ flowchart LR
 
 ## 快速上手与安装
 
-> **关于命令名说明：** 本地编译产物（如 `build/wind-rex`）可直接以 `./build/wind-rex` 调用；在 WindRex 内部打开的终端里，注入到 `PATH` 的 CLI 垫片仍沿用 `gorex` 命令名（详见 [`docs/REF-001-cli.md`](docs/REF-001-cli.md)）。
+> **配置多台设备、自建 VPS 中继和 iPhone 真机？**
+> - **人类完整教程：** 请直接阅读 [`docs/SETUP.zh-CN.md`](docs/SETUP.zh-CN.md)（包含角色端口表、systemd 持久化、Caddy/Nginx 反代、一码扫全舰队、以及自己用 Xcode 签真机改 Bundle ID 的完整步骤）。
+> - **交给 AI Agent 自动配置：** 让 Claude Code、Codex、Antigravity 等 Agent 直接读取 [`docs/AGENT-SETUP.md`](docs/AGENT-SETUP.md)。
+> - **命令名说明：** Linux 无头服务端二进制为 `windrex-server`；在桌面端 WindRex 打开的终端里，注入到 `PATH` 的 CLI 垫片沿用 `gorex`（[`docs/REF-001-cli.md`](docs/REF-001-cli.md)），两者的 `rexapi direct ...` 子命令完全一致。
 
-### 1. 启动一台主机（macOS 桌面端或 Linux 服务端）
+### 1. 启动一台主机（macOS 桌面端或 Linux 无头服务端）
 
 iOS 和 Web 属于远程客户端，使用前需要先启动至少一台 WindRex 主机（你的 Mac 或远程 Linux 机器）。
 
@@ -104,73 +107,86 @@ go tool mygo dev -background
 go tool mygo build -sign -
 ```
 
-**Linux 无头会话服务（源码构建）：**
+**Linux 无头会话服务（`windrex-server`，约 17 MB，零桌面 GUI 依赖，[`NET-006`](docs/NET-006-headless-server.md)）：**
 
 ```sh
 git clone https://github.com/windzu/wind-rex.git
 cd wind-rex
-go build -o build/wind-rex .
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o build/windrex-server ./cmd/windrex-server
 
-# 启动持久化会话服务（可通过 GOREX_DIR 指定独立数据目录）
-./build/wind-rex -server
+# 启动持久化会话服务（生产建议配合 packaging/linux/windrex-server*.service）
+./build/windrex-server server start
+./build/windrex-server server status
 ```
 
-如需配置为 Linux systemd 共享服务，请参阅 [`docs/REF-004-shared-server.md`](docs/REF-004-shared-server.md)。
+关于 systemd 用户/系统级持久化、离线主机 `libghostty-vt.so` 放置方式以及带 SHA-256 校验的 `scripts/install-server.sh`，请参阅 [`docs/SETUP.zh-CN.md`](docs/SETUP.zh-CN.md#3-第二步在每台主机安装并接入同一中继linux-服务器--mac) 与 [`docs/REF-004-shared-server.md`](docs/REF-004-shared-server.md)。
 
-> **服务端升级提示：** 切勿通过 kill 进程来升级运行中的会话服务。请使用新版本二进制执行 `<new-binary> server upgrade` 原地升级，即可完整保留所有 Shell 进程与屏幕内容。
+> **服务端升级提示：** 切勿通过 kill 进程或 `systemctl restart` 来升级运行中的会话服务。替换二进制后执行 `windrex-server server upgrade`（或 `systemctl reload windrex-server`）即可原地无损保留全部 Shell 进程与屏幕内容。
 
-### 2. 为 iPhone / iPad 开启远程接入与配对（`NET-005`）
+### 2. 接入一台或多台主机（中继舰队或直连 TLS）
 
-如果主机拥有公网 IP 或家用路由器端口映射，推荐使用 **方案 A（直连 TLS）**；如果主机处于多层 NAT 后无法端口映射，推荐使用 **方案 B（自托管无状态中继）**。
+如果有多台主机或主机位于 NAT 内网后，推荐使用 **方案 A（自托管中继舰队）**——支持**一码扫全舰队自动发现（[`NET-010`](docs/NET-010-relay-fleet-discovery.md)）**与**同局域网自动升级直连（[`NET-011`](docs/NET-011-lan-direct-upgrade.md)）**；只有单台公网主机时可使用 **方案 B（直连 TLS）**。
 
-#### 方案 A — 直连 TLS（公网 IP / 路由器端口映射）
+#### 方案 A — 自托管无状态中继舰队（`windrex-relay`，内网穿透与多主机推荐）
 
-```sh
-# 在 :7443 启动 TLS 监听，自动生成 256-bit Bearer Token 与自签名证书
-# （也可通过 --cert 与 --key 指定 CA 签发证书），并打印配对二维码：
-./build/wind-rex rexapi direct on \
-  --listen :7443 \
-  --public https://203.0.113.10:7443
-```
-
-#### 方案 B — 自托管无状态中继（`windrex-relay`，内网穿透）
-
-1. 在任意公网可达的 VPS 或路由器上构建并运行 `windrex-relay`：
+1. 在公网可达的 VPS 上编译并启动 `windrex-relay`（systemd、Let's Encrypt 证书与 Caddy/Nginx 反代配置见 [`docs/SETUP.zh-CN.md`](docs/SETUP.zh-CN.md#2-第一步在-vps-部署无状态中继windrex-relay)）：
 
    ```sh
-   go build -o build/windrex-relay ./cmd/windrex-relay
+   CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o build/windrex-relay ./cmd/windrex-relay
    ./build/windrex-relay \
      -listen :7443 \
      -hosts relay.example.com \
      -secret "replace-with-shared-secret"
    ```
 
-   启动后会输出自签名证书的 SHA-256 指纹（若使用 CA 证书 `-cert`/`-key`，下一步可省略 `--pin`）。
+   启动后会输出自签名证书的 SHA-256 指纹（若使用 CA 证书或反向代理，下一步省略 `--pin`）。
 
-2. 在内网主机上连接中继并打印配对二维码：
+2. 在**每台**需要连接的主机（Linux `windrex-server` 或 macOS 桌面端 `gorex`）上加入同一中继，指定清晰的 `--name` 并开启 `--trust-relay`：
 
    ```sh
-   ./build/wind-rex rexapi direct relay \
+   ./build/windrex-server rexapi direct relay \
      --url https://relay.example.com:7443 \
      --pin "<relay-cert-pin>" \
-     --secret "replace-with-shared-secret"
+     --secret "replace-with-shared-secret" \
+     --name "dev-box-1" \
+     --trust-relay
    ```
+
+   默认同时开启 `--lan-direct=true`：客户端与主机处于同一局域网时会自动升级到局域网直连 TLS（&lt;15 ms），离开局域网自动回退中继（[`NET-011`](docs/NET-011-lan-direct-upgrade.md)）。
+
+3. 在任意一台已接入中继的主机上生成**一张中继舰队二维码（`#r=`）**（或在桌面端打开 **设置 › 服务端 › 连接 iPhone → 中继舰队**）：
+
+   ```sh
+   ./build/windrex-server rexapi direct fleet-qr --label "My Lab"
+   ```
+
+#### 方案 B — 单主机直连 TLS（公网 IP / 路由器端口映射）
+
+```sh
+# 在 :7443 启动 TLS 监听，自动生成 256-bit Bearer Token 与自签名证书
+# （也可通过 --cert 与 --key 指定 CA 签发证书），并打印单机 #k= 配对二维码：
+./build/windrex-server rexapi direct on \
+  --listen :7443 \
+  --public https://203.0.113.10:7443 \
+  --name "dev-box-1"
+```
 
 常用管理命令：
 
 ```sh
-./build/wind-rex rexapi direct status   # 查看直连 / 中继连接状态
-./build/wind-rex rexapi direct qr       # 重新打印配对 URL 与二维码
-./build/wind-rex rexapi direct rotate   # 轮换 256-bit 配对 Token
-./build/wind-rex rexapi direct off      # 关闭直连 / 中继接入
+./build/windrex-server rexapi direct status     # 查看直连 / 中继 / 局域网直连状态
+./build/windrex-server rexapi direct fleet-qr   # 打印一码扫全舰队二维码（#r=...）
+./build/windrex-server rexapi direct qr         # 打印当前单机配对二维码（#k=...）
+./build/windrex-server rexapi direct rotate     # 轮换当前主机的 256-bit 配对 Token
+./build/windrex-server rexapi direct off        # 关闭直连 / 中继接入
 ```
 
 此外，WindRex 同样保留了局域网配对（详见 [`docs/REF-005-rex-api.md`](docs/REF-005-rex-api.md)）；内置 Tailscale、Tailcat 与个人热点共享已按 [`docs/NET-009-remove-tailscale.md`](docs/NET-009-remove-tailscale.md) 在各端全面移除。
 
 ### 3. 在 iOS、桌面或 Web 端完成连接
 
-- **iPhone / iPad**：打开 **WindRex → 远程主机 → 添加主机**，扫描主机打印的二维码（或粘贴 `https://.../#k=<token>&p=<cert_pin>&n=alice-laptop` 链接）。Bearer Token 会保存在系统 Keychain 中，每次 TLS 握手均校验固定证书指纹。
-- **桌面连远程主机**：打开 **设置 › 远程主机 → 添加远程主机…**，粘贴主机的直连 TLS 或中继配对链接。
+- **iPhone / iPad**：使用自己的 Apple ID / 开发者账号将源码签名安装到真机（含修改 Bundle ID 与 App Group 的步骤）请看 [`docs/SETUP.zh-CN.md`](docs/SETUP.zh-CN.md#5a-从源码把-windrex-装到你自己的-iphone-真机)。安装后打开 **WindRex → 添加主机 → 扫描二维码**，扫描**中继舰队（`#r=`）**二维码即可自动发现并导入所有在线主机（后续新加主机下拉刷新自动同步），也支持单机 `#k=` 二维码。
+- **桌面连远程主机**：打开 **设置 › 远程主机 → 添加远程主机…**，粘贴 `#r=` 中继舰队链接（在 **中继舰队** 列表点 **全部添加**）或单机 `#k=` 配对链接。
 - **Web 端**：在 `web/` 下运行 `npm ci && npm run dev`，在浏览器中打开本地地址并在 **设置 › 主机** 中添加主机网关地址（或通过 `?host=<gateway-url>` 快速连接）。如需独立部署 Web 端，请在主机上配置 `WINDREX_WEB_ORIGIN`。
 
 ## 常用桌面快捷键
@@ -205,8 +221,9 @@ WindRex 自动兼容 Ghostty 配置文件（字体、主题、调色板、光标
 | 路径 | 职责 |
 |---|---|
 | `main.go` | 桌面应用入口、CLI 子命令与 `-server` 服务端模式 |
+| `cmd/windrex-server/main.go` | 独立 Linux 无头会话服务、Rex API 网关与管理 CLI（`NET-006`） |
+| `cmd/windrex-relay/main.go` | 面向 NAT 主机的独立无状态 TLS 反向代理中继（`NET-005`、`NET-008`、`NET-010`） |
 | `ios/GoRex/GoRexApp.swift` | iOS / iPadOS SwiftUI 应用、Ghostty Metal 终端、实时活动与小组件 |
-| `cmd/windrex-relay/main.go` | 面向 NAT 主机的独立无状态 TLS 反向代理中继 |
 | `internal/rex` | 持久化会话服务：PTY、无头 `libghostty-vt`、OSC 7501 状态解析、Unix Socket 协议 |
 | `internal/rexapi` | Rex API 网关（revision 12）、直连 TLS 监听、出站中继客户端与多传输接入控制 |
 | `internal/directrelay` | 二进制 WebSocket 流多路复用器（`OPEN`/`DATA`/`CLOSE`/`ACK`）、中继服务与自签名证书固定 |
@@ -215,9 +232,10 @@ WindRex 自动兼容 Ghostty 配置文件（字体、主题、调色板、光标
 
 ### 设计与参考文档
 
-- **网络与远程接入**：[`NET-005-direct-relay.md`](docs/NET-005-direct-relay.md)（直连 TLS 与无状态中继）· [`NET-009-remove-tailscale.md`](docs/NET-009-remove-tailscale.md)（移除内置 Tailscale）· [`REF-005-rex-api.md`](docs/REF-005-rex-api.md)（Rex API 网关与配对）· [`NET-003-push-relay.md`](docs/NET-003-push-relay.md)（实时活动推送中继）
+- **多设备部署与 Agent 配置**：[`SETUP.zh-CN.md`](docs/SETUP.zh-CN.md)（中文多设备、中继与 iPhone 部署指南）· [`SETUP.md`](docs/SETUP.md)（English Deployment Guide）· [`AGENT-SETUP.md`](docs/AGENT-SETUP.md)（面向 AI Agent 的自动化部署与组网手册）
+- **网络与远程接入**：[`NET-005-direct-relay.md`](docs/NET-005-direct-relay.md)（直连 TLS 与无状态中继）· [`NET-006-headless-server.md`](docs/NET-006-headless-server.md)（Linux 无头服务端与 systemd）· [`NET-007-desktop-direct-client.md`](docs/NET-007-desktop-direct-client.md)（桌面直连/中继客户端）· [`NET-008-relay-discovery.md`](docs/NET-008-relay-discovery.md)（鉴权主机发现 `/api/hosts`）· [`NET-009-remove-tailscale.md`](docs/NET-009-remove-tailscale.md)（移除内置 Tailscale）· [`NET-010-relay-fleet-discovery.md`](docs/NET-010-relay-fleet-discovery.md)（一码扫全舰队 `#r=`）· [`NET-011-lan-direct-upgrade.md`](docs/NET-011-lan-direct-upgrade.md)（中继主机局域网自动直连升级）· [`REF-005-rex-api.md`](docs/REF-005-rex-api.md)（Rex API 网关与配对）· [`NET-003-push-relay.md`](docs/NET-003-push-relay.md)（实时活动推送中继）
 - **会话服务与 CLI**：[`REF-006-session-server.md`](docs/REF-006-session-server.md)（无头终端与恢复机制）· [`REF-001-cli.md`](docs/REF-001-cli.md)（CLI 与 Agent 技能钩子）· [`REF-004-shared-server.md`](docs/REF-004-shared-server.md)（Linux systemd 共享服务）· [`REF-003-session-size.md`](docs/REF-003-session-size.md)（多端窗口尺寸协商）
-- **工作区与客户端**：[`MOD-002-projects.md`](docs/MOD-002-projects.md)（空间、主机与项目）· [`MOD-001-osc-7501.md`](docs/MOD-001-osc-7501.md)（程序状态协议）· [`DSK-003-teleport.md`](docs/DSK-003-teleport.md)（跨主机 Teleport）· [`DSK-009-terminal-settings.md`](docs/DSK-009-terminal-settings.md)（Ghostty 与终端设置）· [`REF-007-web-client.md`](docs/REF-007-web-client.md)（Web 客户端）
+- **工作区与客户端**：[`MOD-002-projects.md`](docs/MOD-002-projects.md)（空间、主机与项目）· [`MOD-001-osc-7501.md`](docs/MOD-001-osc-7501.md)（程序状态协议）· [`DSK-003-teleport.md`](docs/DSK-003-teleport.md)（跨主机 Teleport）· [`DSK-009-terminal-settings.md`](docs/DSK-009-terminal-settings.md)（Ghostty 与终端设置）· [`DSK-011-link-open-preview.md`](docs/DSK-011-link-open-preview.md)（侧边预览与远端 Markdown 资源）· [`REF-007-web-client.md`](docs/REF-007-web-client.md)（Web 客户端）
 - **iOS 体验与界面规范**：[`IOS-006-live-activities.md`](docs/IOS-006-live-activities.md) · [`IOS-010-widgets.md`](docs/IOS-010-widgets.md) · [`IOS-012-background-and-network-changes.md`](docs/IOS-012-background-and-network-changes.md) · [`DESIGN.md`](DESIGN.md)
 
 ## 上游致谢
