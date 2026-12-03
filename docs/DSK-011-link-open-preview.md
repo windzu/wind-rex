@@ -3,7 +3,7 @@ name: DSK-011
 description: "Defines the macOS terminal link opening and Side Preview rule matrix for HTTP(S) URLs, local paths, OSC 8 hyperlinks, remote host downloads, and embedded Markdown images and links. Use when you change terminal link routing, Side Preview rendering, remote file download handoff, Markdown asset loading, or preview focus restoration."
 metadata:
   created: "2026-11-26"
-  updated: "2026-12-01"
+  updated: "2026-12-03"
 ---
 
 # DSK-011: macOS terminal link opening and side preview rules
@@ -68,13 +68,16 @@ Users cannot tell which clicked link stays inside WindRex and which link switche
 
 - `linkDest` classifies every clicked link into one of four outcomes: `linkDestNone`, `linkDestBrowser`, `linkDestExternal`, or `linkDestPreview`.
 - `previewKind` classifies previewable files into `previewImage`, `previewMarkdown`, or `previewText`.
-- `classifyLink` (`link_preview.go`) parses explicit URLs (`http`, `https`, `file`, and other schemes), schemeless web paths (`webURL`), and plain file paths with optional `:line:col` suffixes (`parseFileLink`). On local panes, an existing local file takes precedence over a schemeless web path, preserving existing `find.go` behavior.
+- `classifyLink` (`link_preview_route.go`) parses explicit URLs (`http`, `https`, `file`, and other schemes), schemeless web paths (`webURL`), and plain file paths with optional `:line:col` suffixes (`parseFileLink`). On local panes, an existing local file takes precedence over a schemeless web path, preserving existing `find.go` behavior.
 - `linkPreview` (`link_preview.go`) holds the active window's Side Preview state: originating pane (`originPane`), display name and path, optional remote host label and line number, local file path once available, state (`previewLoading`, `previewReady`, `previewFallback`, `previewError`), decoded `ui.ImageSource` (scaled to at most 2048 px per side via `ui.DecodeBitmapScaled` or `ui.ParseSVG`), text content, `markdown.Options`, per-preview cancellation context (`ctx`/`cancel`), embedded Markdown image cache (`mdImages`), concurrency semaphore (`imgSem`), and focus request flag (`wantFocus`).
 - Safe caps bound memory and UI work: `previewMaxImageBytes` is 20 MB, `previewMaxTextBytes` is 2 MB, and `previewMaxImageFetches` limits concurrent remote image reads per Markdown preview to 4. Text files containing NUL bytes (`0x00`) or invalid binary sequences switch to the fallback state with **Open in Default App**.
 
 ### Code
 
-- `link_preview.go`: Implements `classifyLink`, `parseFileLink`, `parseMarkdownAssetDest`, `resolveRemoteRelative`, `previewKindForPath`, `isUnsafeLocalPath`, `fitImageSize`, `App.openLinkWith`, `App.openLocalPreview`, `App.openRemotePreview`, `App.loadPreviewFile`, `App.renderPreviewMarkdownBlock`, `App.loadPreviewMarkdownImage`, `App.closePreview`, `App.openPreviewExternal`, and `App.linkPreviewPanel`.
+- `link_preview.go`: Core types (`previewKind`, `previewState`, `linkPreview`), size caps, and Side Preview lifecycle/controller (`App.openLinkWith`, `App.openLocalPreview`, `App.openRemotePreview`, `App.showPreviewError`, `App.loadPreviewFile`, `App.openPreviewExternal`, `App.closePreview`).
+- `link_preview_route.go`: Link classification (`linkDest`, `linkPlan`, `classifyLink`, `parseFileLink`, `previewKindForPath`, `isUnsafeLocalPath`) and Markdown destination/relative path resolution (`parseMarkdownAssetDest`, `resolveRemoteRelative`, `App.openPreviewMarkdownLink`).
+- `link_preview_assets.go`: Image decoding (`decodePreviewImage`), Markdown image paragraph extraction (`markdownImageItems`), and bounded local/remote embedded image loading and caching (`previewImageEntry`, `App.previewMarkdownImage`, `App.loadPreviewMarkdownImage`, `App.loadRemoteMarkdownImage`, `App.loadLocalMarkdownImage`).
+- `link_preview_view.go`: Side Preview drawer layout, Markdown theme, and embedded Markdown image block rendering (`fitImageSize`, `previewPanelWidth`, `linkPreview.previewMarkdownTheme`, `App.linkPreviewPanel`, `App.renderPreviewMarkdownBlock`).
 - `find.go`: Routes `App.openLink` to `App.openLinkWith(p, link, a.mods&ui.Alt != 0)` and guards `isLink` with `isUnsafeLocalPath`.
 - `upload.go`: Extends remote download via `App.downloadWith(p, plan)` so previewable remote files open Side Preview immediately in the loading state and populate it on completion (checking `a.preview == pv` so a stale download never overwrites a newer preview or reopens a closed preview). Non-previewable files and `⌥⌘`-clicks continue opening externally upon completion.
 - `app.go`: Adds `mods ui.Modifiers` and `preview *linkPreview` to `App`.
@@ -97,7 +100,7 @@ Users cannot tell which clicked link stays inside WindRex and which link switche
 
 ## Tests
 
-- **Rule classification and safety** (`link_preview_test.go`): Unit tests for `classifyLink`, `parseFileLink`, `parseMarkdownAssetDest`, `resolveRemoteRelative`, `previewKindForPath`, `isUnsafeLocalPath`, and `fitImageSize` across HTTP(S) web/doc/image URLs, schemeless web links, plain and OSC 8 `file://` local and remote paths, POSIX/`~/`/Windows relative paths, `:line:col` suffixes, PDFs, folders, binaries, `⌥⌘`-click bypass, and unsafe device/pipe paths.
-- **Local and remote preview flows** (`link_preview_test.go`, `find_test.go`, `upload_test.go`): Tests covering local image, Markdown, text, oversized, binary, empty, and missing files; remote previewable download + quarantine + Side Preview render; remote Markdown embedded images loaded via `GetFile` and relative `[查看原图]` / sibling doc links opened from another working directory; remote offline, missing image, unreadable image, and oversized image inline error cards while keeping document text readable; remote PDF/binary download + external handoff; and `⌥⌘`-click external bypass.
+- **Rule classification and safety** (`link_preview_route_test.go`, `link_preview_test.go`): Unit tests for `classifyLink`, `parseFileLink`, `parseMarkdownAssetDest`, `resolveRemoteRelative`, `previewKindForPath`, `isUnsafeLocalPath`, and `fitImageSize` across HTTP(S) web/doc/image URLs, schemeless web links, plain and OSC 8 `file://` local and remote paths, POSIX/`~/`/Windows relative paths, `:line:col` suffixes, PDFs, folders, binaries, `⌥⌘`-click bypass, and unsafe device/pipe paths.
+- **Local and remote preview flows** (`link_preview_test.go`, `link_preview_assets_test.go`, `find_test.go`, `upload_test.go`): Tests covering local image, Markdown, text, oversized, binary, empty, and missing files; remote previewable download + quarantine + Side Preview render; remote Markdown embedded images loaded via `GetFile` and relative `[查看原图]` / sibling doc links opened from another working directory; remote offline, missing image, unreadable image, and oversized image inline error cards while keeping document text readable; remote PDF/binary download + external handoff; and `⌥⌘`-click external bypass.
 - **UI interaction and focus restoration** (`link_preview_test.go`): Headless `ui.NewTester` test opening Side Preview from a terminal pane, verifying filename, path, and content render, clicking **Open in Default App** (confirming `OpenedURLs`), closing via `Esc` and via the `×` button, and verifying keyboard focus returns to the originating terminal pane so typed input reaches the shell.
 - **Design system and catalog invariants** (`docs/invariants.md` item 9): `TestDesignTokens`, `TestGlassInk`, `TestCatalogsAgree`, and `TestNoThreeDots`.
