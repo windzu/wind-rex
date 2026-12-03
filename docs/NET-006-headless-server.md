@@ -3,12 +3,12 @@ name: NET-006
 description: "WindRex ships a standalone headless Linux server binary, systemd units, an installer script, and a release workflow for linux/amd64 and linux/arm64 without desktop UI dependencies. Use when you change cmd/windrex-server, packaging/linux, scripts/install-server.sh, or headless server releases."
 metadata:
   created: "2026-11-26"
-  updated: "2026-11-26"
+  updated: "2026-12-03"
 ---
 
 # NET-006: Standalone headless Linux server package
 
-Status: built.
+Status: built (`server-v0.56.1` published on GitHub Releases).
 
 This doc defines the standalone headless Linux server package (`windrex-server`) and its release, installation, systemd, diagnostic, and in-place upgrade workflows. It builds on [`REF-004`](REF-004-shared-server.md), [`REF-006`](REF-006-session-server.md), and [`NET-005`](NET-005-direct-relay.md).
 
@@ -64,7 +64,7 @@ There is also no dedicated Linux server release artifact, no checksum-verified i
 - `packaging/linux/windrex-server.service` and `packaging/linux/windrex-server.user.service`: System and user systemd units with `ExecReload` bound to `windrex-server server upgrade`.
 - `packaging/linux/windrex-relay.service` and `packaging/linux/windrex-relay.user.service`: Optional system and user systemd units for `windrex-relay`.
 - `scripts/install-server.sh`: Checksum-verified installer and in-place upgrader supporting `--user`, `--system`, `--prefix`, `--version`, `--with-relay`, `--systemd`, `--archive`, `--checksums`, and `--dry-run`.
-- `.github/workflows/release-server.yml`: GitHub Actions workflow building `linux/amd64` and `linux/arm64` tarballs, bundling SHA-256-verified `libghostty-vt.so` from `mygo`'s `mygo-plugin.json`, generating `SHA256SUMS`, and publishing a draft GitHub Release on `server-v*` / `v*` tags or manual dispatch.
+- `.github/workflows/release-server.yml`: GitHub Actions workflow building `linux/amd64` and `linux/arm64` tarballs, bundling SHA-256-verified `libghostty-vt.so` from `mygo`'s `mygo-plugin.json`, generating `SHA256SUMS`, and publishing a GitHub Release directly on `server-v*` / `v*` tags or manual dispatch with `publish=true` (with optional `draft=true` to stage a draft instead, always pinned to `--target "$GITHUB_SHA"`).
 - `.golangci.yml`: Allows `os.Exit` in `cmd/` entrypoints alongside `main.go` and `tools/`.
 
 ## Alternatives
