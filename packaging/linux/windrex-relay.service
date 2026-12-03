@@ -1,5 +1,10 @@
 # Optional environment overrides in /etc/default/windrex-relay:
 #   WINDREX_RELAY_LISTEN=:7443
+#   WINDREX_RELAY_DATA_DIR=/var/lib/windrex-relay
+#   WINDREX_RELAY_HOSTS=relay.example.com
+#   WINDREX_RELAY_CERT=/etc/letsencrypt/live/relay.example.com/fullchain.pem
+#   WINDREX_RELAY_KEY=/etc/letsencrypt/live/relay.example.com/privkey.pem
+#   WINDREX_RELAY_HTTP=false
 #   WINDREX_RELAY_SECRET=<shared-registration-secret>
 [Unit]
 Description=WindRex stateless relay server
@@ -11,9 +16,10 @@ Type=simple
 User=windrex-relay
 Group=windrex-relay
 Environment=WINDREX_RELAY_LISTEN=:7443
+Environment=WINDREX_RELAY_DATA_DIR=/var/lib/windrex-relay
 EnvironmentFile=-/etc/default/windrex-relay
 StateDirectory=windrex-relay
-ExecStart=/usr/local/bin/windrex-relay -listen ${WINDREX_RELAY_LISTEN} -data-dir /var/lib/windrex-relay
+ExecStart=/usr/local/bin/windrex-relay
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=true

@@ -74,32 +74,28 @@ file build/windrex-relay-linux-amd64 build/windrex-server-linux-amd64
 ### Phase B — Deploy & Verify `windrex-relay` on the VPS
 
 1. Copy `build/windrex-relay-linux-<arch>` and `packaging/linux/windrex-relay.service` to the VPS.
-2. Install binary, service user, and `0600` environment file:
+2. Install binary, service user, and systemd unit:
 
 ```sh
 # Run on VPS
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin windrex-relay || true
 sudo install -m 0755 /tmp/windrex-relay /usr/local/bin/windrex-relay
 sudo install -m 0644 /tmp/windrex-relay.service /etc/systemd/system/windrex-relay.service
-sudo install -m 0600 /dev/null /etc/default/windrex-relay
-sudo tee /etc/default/windrex-relay >/dev/null <<EOF
-WINDREX_RELAY_LISTEN=:7443
-WINDREX_RELAY_SECRET=${RELAY_SECRET}
-EOF
 ```
 
-3. Configure `ExecStart` drop-in based on `TLS_MODE`:
+3. Write the `0600` environment file `/etc/default/windrex-relay` based on `TLS_MODE` (no `ExecStart` drop-in override needed—`windrex-relay` reads `WINDREX_RELAY_*` directly, and the unit defaults `WINDREX_RELAY_DATA_DIR=/var/lib/windrex-relay`):
    - **`self-signed`**:
      ```sh
-     sudo mkdir -p /etc/systemd/system/windrex-relay.service.d
-     sudo tee /etc/systemd/system/windrex-relay.service.d/override.conf >/dev/null <<EOF
-     [Service]
-     ExecStart=
-     ExecStart=/usr/local/bin/windrex-relay -listen \${WINDREX_RELAY_LISTEN} -data-dir /var/lib/windrex-relay -hosts ${RELAY_HOST}
+     sudo install -m 0600 /dev/null /etc/default/windrex-relay
+     sudo tee /etc/default/windrex-relay >/dev/null <<EOF
+     WINDREX_RELAY_LISTEN=:${RELAY_PORT}
+     WINDREX_RELAY_HOSTS=${RELAY_HOST}
+     WINDREX_RELAY_SECRET=${RELAY_SECRET}
      EOF
      ```
-   - **`ca-cert`**: pass `-cert <CERT_PATH> -key <KEY_PATH>` instead of `-hosts`.
-   - **`reverse-proxy`**: set `WINDREX_RELAY_LISTEN=127.0.0.1:7443` and pass `-http`, then configure Caddy (`reverse_proxy 127.0.0.1:7443`) or Nginx (with `proxy_http_version 1.1`, `Upgrade`, `Connection "upgrade"`, `proxy_buffering off`, `proxy_read_timeout 3600s`).
+   - **`ca-cert`**: replace `WINDREX_RELAY_HOSTS=...` with `WINDREX_RELAY_CERT=<CERT_PATH>` and `WINDREX_RELAY_KEY=<KEY_PATH>`.
+   - **`reverse-proxy`**: set `WINDREX_RELAY_LISTEN=127.0.0.1:7443` and `WINDREX_RELAY_HTTP=true` (omit `WINDREX_RELAY_HOSTS`), then configure Caddy (`reverse_proxy 127.0.0.1:7443`) or Nginx (with `proxy_http_version 1.1`, `Upgrade`, `Connection "upgrade"`, `proxy_buffering off`, `proxy_read_timeout 3600s`).
+   - *(For a user-level systemd service, install `packaging/linux/windrex-relay.user.service` and put the same variables in `~/.config/windrex-relay/env`.)*
 
 4. Start service and capture `RELAY_PIN` (only needed for `self-signed`):
 
@@ -242,7 +238,7 @@ Only run on macOS with Xcode and `xcodegen >= 2.45.1` installed.
 |---|---|---|
 | `curl .../api/hosts` returns `404` | Relay started without `-secret` / `WINDREX_RELAY_SECRET` | Set `WINDREX_RELAY_SECRET` in `/etc/default/windrex-relay` and restart `windrex-relay`. |
 | `curl .../api/hosts` returns `401` | Secret mismatch | Confirm exact `RELAY_SECRET` without trailing newline/quotes. |
-| `rexapi direct status` shows TLS/pin error | Compare relay startup `self-signed TLS cert pin:` vs host `--pin` | Verify `-hosts` contains the exact hostname/IP in `--url` and re-run `rexapi direct relay --pin <pin> ...`. |
+| `rexapi direct status` shows TLS/pin error | Compare relay startup `self-signed TLS cert pin:` vs host `--pin` | Verify `-hosts` (or `WINDREX_RELAY_HOSTS`) contains the exact hostname/IP in `--url` and re-run `rexapi direct relay --pin <pin> ...`. |
 | Host visible in `/api/hosts` without `"fleet_auth": true` | `rexapi direct status` shows `relay fleet auth: disabled` | Re-run `rexapi direct relay ... --trust-relay` on that host. |
 | Host not upgrading to LAN Direct on same subnet | Check `lan direct:` in `rexapi direct status` | Confirm host firewall allows LAN `TCP 7443`, host NIC is not filtered as virtual tunnel, and `--lan-direct=false` was not set. |
 | `server upgrade` refuses identical binary | `windrex-server server status` | If intentionally re-execing same mtime binary, pass `--force`; never kill the server. |

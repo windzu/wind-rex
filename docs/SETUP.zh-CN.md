@@ -137,35 +137,33 @@ server {
 
 ### 用 systemd 持久化运行 `windrex-relay`
 
-仓库自带系统级（`packaging/linux/windrex-relay.service`）和用户级（`packaging/linux/windrex-relay.user.service`）模板。系统级部署示例如下：
+仓库自带系统级（`packaging/linux/windrex-relay.service`）和用户级（`packaging/linux/windrex-relay.user.service`）模板。所有运行参数（`WINDREX_RELAY_LISTEN`、`WINDREX_RELAY_DATA_DIR`、`WINDREX_RELAY_HOSTS`、`WINDREX_RELAY_CERT`、`WINDREX_RELAY_KEY`、`WINDREX_RELAY_HTTP`、`WINDREX_RELAY_SECRET`）都可直接通过环境变量文件配置，无需再创建 systemd `ExecStart` drop-in 覆盖文件。
+
+系统级部署示例如下：
 
 ```sh
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin windrex-relay || true
 sudo install -m 0755 build/windrex-relay /usr/local/bin/windrex-relay
 sudo install -m 0644 packaging/linux/windrex-relay.service /etc/systemd/system/windrex-relay.service
 
-# 将共享密钥写入仅 root 可读的环境变量文件
+# 将配置与共享密钥写入仅 root 可读的环境变量文件（模式 A 自签名示例）
 sudo install -m 0600 /dev/null /etc/default/windrex-relay
 sudo tee /etc/default/windrex-relay >/dev/null <<EOF
 WINDREX_RELAY_LISTEN=:7443
+WINDREX_RELAY_HOSTS=relay.example.com
 WINDREX_RELAY_SECRET=${RELAY_SECRET}
-EOF
-```
-
-如果使用 **模式 A（`-hosts`）**、**模式 B（`-cert`/`-key`）** 或 **模式 C（`-http`）**，通过 systemd drop-in 覆盖启动参数：
-
-```sh
-sudo mkdir -p /etc/systemd/system/windrex-relay.service.d
-sudo tee /etc/systemd/system/windrex-relay.service.d/override.conf >/dev/null <<'EOF'
-[Service]
-ExecStart=
-ExecStart=/usr/local/bin/windrex-relay -listen ${WINDREX_RELAY_LISTEN} -data-dir /var/lib/windrex-relay -hosts relay.example.com
 EOF
 
 sudo systemctl daemon-reload
 sudo systemctl enable --now windrex-relay
 sudo journalctl -u windrex-relay -n 20 --no-pager
 ```
+
+其他 TLS 模式只需修改 `/etc/default/windrex-relay`（模板默认已设 `WINDREX_RELAY_DATA_DIR=/var/lib/windrex-relay`）：
+
+- **模式 B（CA 证书）：** 将 `WINDREX_RELAY_HOSTS` 替换为 `WINDREX_RELAY_CERT=/etc/letsencrypt/live/relay.example.com/fullchain.pem` 与 `WINDREX_RELAY_KEY=/etc/letsencrypt/live/relay.example.com/privkey.pem`。
+- **模式 C（Caddy / Nginx 反向代理）：** 设置 `WINDREX_RELAY_LISTEN=127.0.0.1:7443` 和 `WINDREX_RELAY_HTTP=true`（无需设置 `WINDREX_RELAY_HOSTS`）。
+- **用户级服务：** 将 `packaging/linux/windrex-relay.user.service` 安装到 `~/.config/systemd/user/windrex-relay.service`，把相同环境变量写入 `~/.config/windrex-relay/env`。
 
 ### 验收第一步
 
@@ -363,7 +361,7 @@ cd web && npm ci && npm run dev
 | 现象 | 排查命令 | 解决方法 |
 |---|---|---|
 | 主机 `rexapi direct status` 显示 `connected: false` | VPS 上看 `journalctl -u windrex-relay -n 30`；主机上看 `rexapi direct status` | 检查 VPS 安全组/防火墙是否放行 `TCP 7443`、`--secret` 是否与 `WINDREX_RELAY_SECRET` 一致、`--pin` 是否匹配当前证书指纹。 |
-| 报错 `Invalid relay TLS certificate pin` 或证书域名不匹配 | 查看 `windrex-relay` 启动日志中的 `self-signed TLS cert pin:` | 确保启动自签名中继时传了 `-hosts <公网IP或域名>`，且 `--pin` / `#p=` 为完整的 43 位指纹；如需重新生成 SAN，删掉 `-data-dir` 下旧证书后重启。 |
+| 报错 `Invalid relay TLS certificate pin` 或证书域名不匹配 | 查看 `windrex-relay` 启动日志中的 `self-signed TLS cert pin:` | 确保启动自签名中继时设置了 `-hosts`（或 `WINDREX_RELAY_HOSTS`）为公网 IP 或域名，且 `--pin` / `#p=` 为完整的 43 位指纹；如需重新生成 SAN，删掉 `-data-dir`（或 `WINDREX_RELAY_DATA_DIR`）下旧证书后重启。 |
 | `GET /api/hosts` 返回 `404` 或提示发现功能未开启 | `curl -k -i https://relay.example.com:7443/api/hosts` | 给 `windrex-relay` 设置 `-secret` 或 `WINDREX_RELAY_SECRET`（未设置密钥时自动关闭发现接口）。 |
 | 主机出现在舰队列表中但显示 **需要单机二维码** | 检查 `GET /api/hosts` 返回中该主机的 `fleet_auth` | 在该主机重新执行 `rexapi direct relay ... --trust-relay`（或桌面端打开 **允许中继舰队访问**）。 |
 | 挂在 Nginx 后隧道秒断或返回 `400`/`426` | 查看 Nginx error log | 确认配置了 `proxy_http_version 1.1`、`Upgrade`、`Connection "upgrade"`、`proxy_buffering off` 与长超时（`proxy_read_timeout 3600s`）。 |

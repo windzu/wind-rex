@@ -137,35 +137,33 @@ server {
 
 ### Persist `windrex-relay` with systemd
 
-Templates live in `packaging/linux/windrex-relay.service` (system) and `packaging/linux/windrex-relay.user.service` (user). For a system service:
+Templates live in `packaging/linux/windrex-relay.service` (system) and `packaging/linux/windrex-relay.user.service` (user). All operational options (`WINDREX_RELAY_LISTEN`, `WINDREX_RELAY_DATA_DIR`, `WINDREX_RELAY_HOSTS`, `WINDREX_RELAY_CERT`, `WINDREX_RELAY_KEY`, `WINDREX_RELAY_HTTP`, `WINDREX_RELAY_SECRET`) can be set directly in the environment file—no systemd `ExecStart` drop-in override is needed.
+
+For a system service:
 
 ```sh
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin windrex-relay || true
 sudo install -m 0755 build/windrex-relay /usr/local/bin/windrex-relay
 sudo install -m 0644 packaging/linux/windrex-relay.service /etc/systemd/system/windrex-relay.service
 
-# Store the secret in root-readable env file
+# Configure the relay in a root-readable env file (Mode A self-signed example)
 sudo install -m 0600 /dev/null /etc/default/windrex-relay
 sudo tee /etc/default/windrex-relay >/dev/null <<EOF
 WINDREX_RELAY_LISTEN=:7443
+WINDREX_RELAY_HOSTS=relay.example.com
 WINDREX_RELAY_SECRET=${RELAY_SECRET}
-EOF
-```
-
-If using **Mode A (self-signed)**, **Mode B (`-cert`/`-key`)**, or **Mode C (`-http`)**, add a systemd drop-in override so the flags are preserved cleanly:
-
-```sh
-sudo mkdir -p /etc/systemd/system/windrex-relay.service.d
-sudo tee /etc/systemd/system/windrex-relay.service.d/override.conf >/dev/null <<'EOF'
-[Service]
-ExecStart=
-ExecStart=/usr/local/bin/windrex-relay -listen ${WINDREX_RELAY_LISTEN} -data-dir /var/lib/windrex-relay -hosts relay.example.com
 EOF
 
 sudo systemctl daemon-reload
 sudo systemctl enable --now windrex-relay
 sudo journalctl -u windrex-relay -n 20 --no-pager
 ```
+
+Adjust `/etc/default/windrex-relay` for the other TLS modes (the unit already sets `WINDREX_RELAY_DATA_DIR=/var/lib/windrex-relay` by default):
+
+- **Mode B (CA-signed cert):** replace `WINDREX_RELAY_HOSTS` with `WINDREX_RELAY_CERT=/etc/letsencrypt/live/relay.example.com/fullchain.pem` and `WINDREX_RELAY_KEY=/etc/letsencrypt/live/relay.example.com/privkey.pem`.
+- **Mode C (behind Caddy / Nginx):** set `WINDREX_RELAY_LISTEN=127.0.0.1:7443` and `WINDREX_RELAY_HTTP=true` (and omit `WINDREX_RELAY_HOSTS`).
+- **User service:** install `packaging/linux/windrex-relay.user.service` to `~/.config/systemd/user/windrex-relay.service` and put the same variables in `~/.config/windrex-relay/env`.
 
 ### Verify Step 1
 
@@ -363,7 +361,7 @@ Open the printed local URL in a browser and add your host gateway URL in **Setti
 | Symptom | Diagnostic Command | Fix |
 |---|---|---|
 | Host says `connected: false` in `rexapi direct status` | `journalctl -u windrex-relay -n 30` on VPS; `windrex-server rexapi direct status` on host | Check VPS firewall allows `TCP 7443`, check `--secret` matches `WINDREX_RELAY_SECRET`, and check `--pin` matches the relay's current certificate pin. |
-| `Invalid relay TLS certificate pin` or TLS hostname error | Check `windrex-relay` startup log for `self-signed TLS cert pin:` | Ensure `-hosts <public-ip-or-domain>` was passed when generating the relay cert, and that `#p=` / `--pin` matches the 43-char pin exactly. Delete the old cert in `-data-dir` if you need to regenerate SANs. |
+| `Invalid relay TLS certificate pin` or TLS hostname error | Check `windrex-relay` startup log for `self-signed TLS cert pin:` | Ensure `-hosts` (or `WINDREX_RELAY_HOSTS`) includes the public IP or domain when generating the relay cert, and that `#p=` / `--pin` matches the 43-char pin exactly. Delete the old cert in `-data-dir` (or `WINDREX_RELAY_DATA_DIR`) if you need to regenerate SANs. |
 | `GET /api/hosts` returns `404` or "Host discovery is disabled" | `curl -k -i https://relay.example.com:7443/api/hosts` | Set `-secret` or `WINDREX_RELAY_SECRET` on `windrex-relay`; discovery is disabled when the secret is empty. |
 | Host appears in Relay Fleet as **Needs single-host QR** | Check `"fleet_auth"` in `GET /api/hosts` | Re-run `rexapi direct relay ... --trust-relay` on that host (or enable **Allow Relay Fleet access** in Desktop **Settings › Server**). |
 | Behind Nginx, relay tunnel disconnects or fails with `400` / `426` | Check Nginx error log | Ensure `proxy_http_version 1.1`, `Upgrade`, `Connection "upgrade"`, `proxy_buffering off`, and a long `proxy_read_timeout` (e.g. `3600s`) are set. |
