@@ -36,18 +36,20 @@ var remoteUI struct {
 	// direct is the gateway's native TLS direct listener and outbound
 	// stateless relay settings (rexapi.LoadDirect, LoadDirectStatus),
 	// shared on disk with "gorex rexapi direct".
-	direct            rexapi.DirectConfig
-	directStatus      rexapi.DirectStatus
-	directHostName    string
-	directRelayURL    string
-	directRelaySecret string
-	directRelayPin    string
-	directPublicURL   string
-	directListen      string
-	directEdited      bool
-	directErr         string
-	focusDirect       bool
-	pairQR            *hostPairQR
+	direct                rexapi.DirectConfig
+	directStatus          rexapi.DirectStatus
+	directHostName        string
+	directRelayURL        string
+	directRelayPairURL    string
+	directRelayPairCustom bool
+	directRelaySecret     string
+	directRelayPin        string
+	directPublicURL       string
+	directListen          string
+	directEdited          bool
+	directErr             string
+	focusDirect           bool
+	pairQR                *hostPairQR
 }
 
 // showSection chooses a settings section and refreshes its Rex listener
@@ -83,7 +85,8 @@ func stopRemotePoll() {
 	page.focusLAN = false
 	page.direct, page.directStatus = rexapi.DirectConfig{}, rexapi.DirectStatus{}
 	page.directHostName = ""
-	page.directRelayURL, page.directRelaySecret, page.directRelayPin = "", "", ""
+	page.directRelayURL, page.directRelayPairURL, page.directRelayPairCustom = "", "", false
+	page.directRelaySecret, page.directRelayPin = "", ""
 	page.directPublicURL, page.directListen = "", ""
 	page.directEdited, page.directErr, page.focusDirect = false, "", false
 }
@@ -138,12 +141,32 @@ func fetchDirect() {
 	if !remoteUI.directEdited {
 		remoteUI.directHostName = c.HostName
 		remoteUI.directRelayURL = c.RelayURL
+		remoteUI.directRelayPairURL = c.RelayPairURL
+		remoteUI.directRelayPairCustom = c.RelayPairURL != ""
 		remoteUI.directRelaySecret = c.RelaySecret
 		remoteUI.directRelayPin = c.RelayCertPin
 		remoteUI.directPublicURL = c.PublicURL
 		remoteUI.directListen = c.Listen
 	}
 	remoteUI.directStatus = rexapi.LoadDirectStatus(dir)
+}
+
+// applyDirectDraft overlays the Server page's unsaved form values onto base so
+// the Save button and inline switches always persist the exact same draft.
+func applyDirectDraft(base rexapi.DirectConfig) rexapi.DirectConfig {
+	page := &remoteUI
+	base.HostName = page.directHostName
+	base.RelayURL = page.directRelayURL
+	if page.directRelayPairCustom {
+		base.RelayPairURL = page.directRelayPairURL
+	} else {
+		base.RelayPairURL = ""
+	}
+	base.RelaySecret = page.directRelaySecret
+	base.RelayCertPin = page.directRelayPin
+	base.PublicURL = page.directPublicURL
+	base.Listen = page.directListen
+	return base
 }
 
 // saveDirect writes direct.json for the server's gateway to pick up within a
@@ -155,6 +178,7 @@ func saveDirect(c rexapi.DirectConfig) bool {
 		cur.Enabled = c.Enabled
 		cur.HostName = strings.TrimSpace(c.HostName)
 		cur.RelayURL = strings.TrimSpace(c.RelayURL)
+		cur.RelayPairURL = strings.TrimSpace(c.RelayPairURL)
 		cur.RelaySecret = strings.TrimSpace(c.RelaySecret)
 		cur.RelayCertPin = strings.TrimSpace(c.RelayCertPin)
 		cur.RelayTrust = c.RelayTrust
@@ -164,6 +188,7 @@ func saveDirect(c rexapi.DirectConfig) bool {
 	} else {
 		c.HostName = strings.TrimSpace(c.HostName)
 		c.RelayURL = strings.TrimSpace(c.RelayURL)
+		c.RelayPairURL = strings.TrimSpace(c.RelayPairURL)
 		c.RelaySecret = strings.TrimSpace(c.RelaySecret)
 		c.RelayCertPin = strings.TrimSpace(c.RelayCertPin)
 		c.PublicURL = strings.TrimSpace(c.PublicURL)
@@ -186,6 +211,8 @@ func saveDirect(c rexapi.DirectConfig) bool {
 	remoteUI.direct = c
 	remoteUI.directHostName = c.HostName
 	remoteUI.directRelayURL = c.RelayURL
+	remoteUI.directRelayPairURL = c.RelayPairURL
+	remoteUI.directRelayPairCustom = c.RelayPairURL != ""
 	remoteUI.directRelaySecret = c.RelaySecret
 	remoteUI.directRelayPin = c.RelayCertPin
 	remoteUI.directPublicURL = c.PublicURL
@@ -320,12 +347,7 @@ func (a *App) directSettings(c *ui.Context, k *colors) {
 					next := conf
 					next.Enabled = on
 					if on && page.directEdited {
-						next.HostName = page.directHostName
-						next.RelayURL = page.directRelayURL
-						next.RelaySecret = page.directRelaySecret
-						next.RelayCertPin = page.directRelayPin
-						next.PublicURL = page.directPublicURL
-						next.Listen = page.directListen
+						next = applyDirectDraft(next)
 					}
 					saveDirect(next)
 				}
@@ -349,6 +371,16 @@ func (a *App) directSettings(c *ui.Context, k *colors) {
 				})
 			}
 		})
+		if qrAddr := conf.PairDisplayAddress(); qrAddr != "" {
+			groupRow(c, k, "direct-qr-addr").Children(func() {
+				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, locales.RemoteDirectQRAddress()).FontSize(fontBody).FontWeight(500).TextColor(k.text).Shrink(0)
+					ui.Spacer(c)
+					ui.Text(c, qrAddr).Font(monoFamily()).FontSize(fontBody).TextColor(k.textMuted).SingleLine().Ellipsis("…").Selectable().Label(qrAddr)
+					pairAddrKindBadge(c, k, rexapi.URLHostIsIP(conf.ActivePairBaseURL()))
+				})
+			})
+		}
 		if st.CertPin != "" {
 			factRow(c, k, locales.RemoteDirectCertPin(), st.CertPin)
 		}
@@ -366,6 +398,36 @@ func (a *App) directSettings(c *ui.Context, k *colors) {
 					page.directEdited, page.directErr = true, ""
 				}
 			})
+			pairTab := 0
+			if page.directRelayPairCustom {
+				pairTab = 1
+			}
+			rowLine(c, k, locales.RemoteDirectPairAddrMode(), func() {
+				if ui.Segmented(c.Key("direct-relay-pair-mode"), &pairTab, locales.RemoteDirectPairAddrSame(), locales.RemoteDirectPairAddrCustom()).
+					Label(locales.RemoteDirectPairAddrMode()).Changed() {
+					page.directRelayPairCustom = pairTab == 1
+					page.directEdited, page.directErr = true, ""
+				}
+			})
+			if page.directRelayPairCustom {
+				placeholder := "https://relay.example.com:7443"
+				if strings.TrimSpace(page.directRelayURL) != "" && !rexapi.URLHostIsIP(page.directRelayURL) {
+					placeholder = "https://203.0.113.10:7443"
+				}
+				rowLine(c, k, locales.RemoteDirectPairURL(), func() {
+					if ui.TextInput(c.Key("direct-relay-pair-url"), &page.directRelayPairURL).Placeholder(placeholder).
+						Label(locales.RemoteDirectPairURL()).Font(monoFamily()).Width(260).Changed() {
+						page.directEdited, page.directErr = true, ""
+					}
+				})
+			}
+			if page.directEdited {
+				draft := applyDirectDraft(conf)
+				if nextAddr := draft.PairDisplayAddress(); nextAddr != "" && nextAddr != conf.PairDisplayAddress() {
+					rowHint(c, k, locales.RemoteDirectPairAddrUnsaved(nextAddr))
+				}
+			}
+			rowHint(c, k, locales.RemoteDirectPairAddrNote())
 			rowLine(c, k, locales.RemoteDirectRelayToken(), func() {
 				if ui.TextInput(c.Key("direct-relay-secret"), &page.directRelaySecret).Password().Placeholder(locales.RemoteDirectOptional()).
 					Label(locales.RemoteDirectRelayToken()).Font(monoFamily()).Width(260).Changed() {
@@ -386,12 +448,7 @@ func (a *App) directSettings(c *ui.Context, k *colors) {
 					next := conf
 					next.RelayTrust = trust
 					if page.directEdited {
-						next.HostName = page.directHostName
-						next.RelayURL = page.directRelayURL
-						next.RelaySecret = page.directRelaySecret
-						next.RelayCertPin = page.directRelayPin
-						next.PublicURL = page.directPublicURL
-						next.Listen = page.directListen
+						next = applyDirectDraft(next)
 					}
 					saveDirect(next)
 				}
@@ -424,14 +481,7 @@ func (a *App) directSettings(c *ui.Context, k *colors) {
 				if ui.Button(c.Key("direct-save"), locales.RemoteLanSave()).
 					Label(locales.RemoteDirectTitle() + ": " + locales.RemoteLanSave()).
 					Disabled(!page.directEdited).Clicked() {
-					next := conf
-					next.HostName = page.directHostName
-					next.RelayURL = page.directRelayURL
-					next.RelaySecret = page.directRelaySecret
-					next.RelayCertPin = page.directRelayPin
-					next.PublicURL = page.directPublicURL
-					next.Listen = page.directListen
-					saveDirect(next)
+					saveDirect(applyDirectDraft(conf))
 				}
 			})
 		})

@@ -40,7 +40,12 @@ type DirectConfig struct {
 	KeyFile  string `json:"key_file,omitempty"`
 
 	// RelayURL, when set, connects this host outbound to a windrex-relay server.
-	RelayURL     string `json:"relay_url,omitempty"`
+	RelayURL string `json:"relay_url,omitempty"`
+	// RelayPairURL optionally overrides the relay base URL written into
+	// single-host (#k=) and Relay Fleet (#r=) pairing QR codes (for example, a
+	// DDNS domain when the host connects via IP, or a static IP directly). When
+	// empty, pairing QR codes use RelayURL.
+	RelayPairURL string `json:"relay_pair_url,omitempty"`
 	RelaySecret  string `json:"relay_secret,omitempty"`
 	RelayCertPin string `json:"relay_cert_pin,omitempty"`
 	// HostID identifies this host on the relay (/h/<HostID>). Auto-generated once.
@@ -110,6 +115,9 @@ func LoadDirect(dir string) (DirectConfig, error) {
 // SaveDirect validates c, populates Token and HostID if missing, and writes direct.json.
 func SaveDirect(dir string, c DirectConfig) error {
 	c.HostName = directrelay.SanitizeHostName(c.HostName)
+	c.RelayURL = strings.TrimSpace(c.RelayURL)
+	c.RelayPairURL = strings.TrimSpace(c.RelayPairURL)
+	c.PublicURL = strings.TrimSpace(c.PublicURL)
 	if err := c.check(); err != nil {
 		return err
 	}
@@ -163,7 +171,7 @@ func (c DirectConfig) check() error {
 	}
 	if c.RelayURL != "" {
 		u, err := url.Parse(strings.TrimSpace(c.RelayURL))
-		if err != nil || (u.Scheme != "https" && u.Scheme != "wss" && u.Scheme != "http" && u.Scheme != "ws") || u.Host == "" {
+		if err != nil || (u.Scheme != "https" && u.Scheme != "wss" && u.Scheme != "http" && u.Scheme != "ws") || u.Host == "" || u.Hostname() == "" {
 			return fmt.Errorf("relay_url %q must be an https:// or wss:// URL", c.RelayURL)
 		}
 		if c.RelayCertPin != "" && !directrelay.ValidPin(c.RelayCertPin) {
@@ -173,7 +181,88 @@ func (c DirectConfig) check() error {
 			return errors.New("host_id is invalid")
 		}
 	}
+	if c.RelayPairURL != "" {
+		u, err := url.Parse(strings.TrimSpace(c.RelayPairURL))
+		if err != nil || (u.Scheme != "https" && u.Scheme != "wss" && u.Scheme != "http" && u.Scheme != "ws") ||
+			u.Host == "" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return fmt.Errorf("relay_pair_url %q must be an https://host[:port] URL", c.RelayPairURL)
+		}
+	}
 	return nil
+}
+
+// PairAddressHostPort extracts the canonical host:port written into a pairing
+// URL (defaulting to 443 for https/wss and 80 for http/ws), stripping any path,
+// query, credentials, or secret fragment. Returns "" for invalid or empty input.
+func PairAddressHostPort(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if idx := strings.IndexByte(s, '#'); idx >= 0 {
+		s = s[:idx]
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	port := u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "https", "wss":
+			port = "443"
+		case "http", "ws":
+			port = "80"
+		default:
+			return ""
+		}
+	}
+	return net.JoinHostPort(u.Hostname(), port)
+}
+
+// URLHostIsIP reports whether raw's URL hostname is a numeric IP literal (IPv4 or IPv6).
+func URLHostIsIP(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	if idx := strings.IndexByte(s, '#'); idx >= 0 {
+		s = s[:idx]
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	return net.ParseIP(u.Hostname()) != nil
+}
+
+// ResolvedRelayPairURL returns the relay base URL written into pairing QR
+// codes: RelayPairURL when configured, otherwise RelayURL. Returns "" when
+// RelayURL is empty.
+func (c DirectConfig) ResolvedRelayPairURL() string {
+	if strings.TrimSpace(c.RelayURL) == "" {
+		return ""
+	}
+	if pair := strings.TrimSpace(c.RelayPairURL); pair != "" {
+		return pair
+	}
+	return strings.TrimSpace(c.RelayURL)
+}
+
+// ActivePairBaseURL returns the base URL targeted by pairing QR codes for c:
+// ResolvedRelayPairURL in relay mode, else PublicURL in direct TLS mode.
+func (c DirectConfig) ActivePairBaseURL() string {
+	if pair := c.ResolvedRelayPairURL(); pair != "" {
+		return pair
+	}
+	return strings.TrimSpace(c.PublicURL)
+}
+
+// PairDisplayAddress returns the exact host:port written into pairing QR codes
+// for c (e.g. "relay.example.com:7443" or "203.0.113.10:7443"), or "" when no
+// valid relay or direct public URL is configured.
+func (c DirectConfig) PairDisplayAddress() string {
+	return PairAddressHostPort(c.ActivePairBaseURL())
 }
 
 // ResolvedHostName returns the sanitized custom HostName when set, else the
@@ -206,7 +295,7 @@ func (c DirectConfig) PairURL(s DirectStatus, hostName string) string {
 	var base, pin string
 	switch {
 	case c.RelayURL != "" && c.HostID != "":
-		u, err := directrelay.RelayClientBaseURL(c.RelayURL, c.HostID)
+		u, err := directrelay.RelayClientBaseURL(c.ResolvedRelayPairURL(), c.HostID)
 		if err != nil {
 			return ""
 		}
@@ -236,10 +325,11 @@ func (c DirectConfig) PairURL(s DirectStatus, hostName string) string {
 // FleetPairURL returns the one-scan Relay Fleet URL (#r=...) when relay mode
 // is enabled with a relay secret and RelayTrust is on.
 func (c DirectConfig) FleetPairURL(label string) string {
-	if !c.Enabled || !c.RelayTrust || strings.TrimSpace(c.RelayURL) == "" || strings.TrimSpace(c.RelaySecret) == "" {
+	pairBase := c.ResolvedRelayPairURL()
+	if !c.Enabled || !c.RelayTrust || pairBase == "" || strings.TrimSpace(c.RelaySecret) == "" {
 		return ""
 	}
-	u, err := directrelay.FormatFleetURL(c.RelayURL, c.RelaySecret, c.RelayCertPin, label)
+	u, err := directrelay.FormatFleetURL(pairBase, c.RelaySecret, c.RelayCertPin, label)
 	if err != nil {
 		return ""
 	}

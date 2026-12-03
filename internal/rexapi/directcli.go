@@ -19,7 +19,7 @@ func directMain(args []string) int {
 }
 
 func directMainIO(args []string, out, errOut io.Writer) int {
-	usage := "usage: gorex rexapi direct on [--listen :7443] --public https://HOST:PORT [--cert FILE --key FILE] [--name NAME] | relay --url https://RELAY:PORT [--pin PIN] [--secret SECRET] [--name NAME] [--trust-relay] [--lan-direct=true] | off | status | qr [--fleet] | fleet-qr [--label LABEL] | rotate"
+	usage := "usage: gorex rexapi direct on [--listen :7443] --public https://HOST:PORT [--cert FILE --key FILE] [--name NAME] | relay --url https://RELAY:PORT [--pair-url https://PAIR:PORT] [--pin PIN] [--secret SECRET] [--name NAME] [--trust-relay] [--lan-direct=true] | off | status | qr [--fleet] | fleet-qr [--label LABEL] | rotate"
 	if len(args) == 0 {
 		fmt.Fprintln(errOut, usage)
 		return 2
@@ -74,6 +74,7 @@ func directMainIO(args []string, out, errOut io.Writer) int {
 		conf.KeyFile = strings.TrimSpace(*keyFile)
 		conf.HostName = strings.TrimSpace(*name)
 		conf.RelayURL = ""
+		conf.RelayPairURL = ""
 		conf.RelaySecret = ""
 		conf.RelayCertPin = ""
 		conf.RelayTrust = false
@@ -85,6 +86,7 @@ func directMainIO(args []string, out, errOut io.Writer) int {
 		fs := flag.NewFlagSet("direct relay", flag.ContinueOnError)
 		fs.SetOutput(errOut)
 		relayURL := fs.String("url", conf.RelayURL, "windrex-relay https:// URL")
+		pairURL := fs.String("pair-url", conf.RelayPairURL, "optional relay https:// URL written into pairing QR codes (defaults to --url)")
 		pin := fs.String("pin", conf.RelayCertPin, "optional self-signed relay TLS cert SHA-256 pin")
 		secret := fs.String("secret", conf.RelaySecret, "optional relay registration secret")
 		name := fs.String("name", conf.HostName, "optional host display name override")
@@ -101,6 +103,7 @@ func directMainIO(args []string, out, errOut io.Writer) int {
 		conf.Listen = ""
 		conf.PublicURL = ""
 		conf.RelayURL = strings.TrimSpace(*relayURL)
+		conf.RelayPairURL = strings.TrimSpace(*pairURL)
 		conf.RelayCertPin = strings.TrimSpace(*pin)
 		conf.RelaySecret = strings.TrimSpace(*secret)
 		conf.HostName = strings.TrimSpace(*name)
@@ -235,11 +238,16 @@ func printDirect(w io.Writer, c DirectConfig, s DirectStatus) {
 	}
 	if c.RelayURL != "" {
 		fmt.Fprintf(w, "  relay: %s (host id: %s, connected: %v)\n", c.RelayURL, c.HostID, s.RelayConnected)
+		if pairAddr := c.PairDisplayAddress(); pairAddr != "" {
+			fmt.Fprintf(w, "  qr address: %s\n", pairAddr)
+		}
 		if c.RelayTrust && c.RelaySecret != "" {
 			fmt.Fprintln(w, "  relay fleet auth: enabled (gorex rexapi direct fleet-qr)")
 		} else {
 			fmt.Fprintln(w, "  relay fleet auth: disabled")
 		}
+	} else if pairAddr := c.PairDisplayAddress(); pairAddr != "" {
+		fmt.Fprintf(w, "  qr address: %s\n", pairAddr)
 	}
 	if c.Token != "" {
 		fmt.Fprintln(w, "  pairing token: set (gorex rexapi direct qr)")

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -76,6 +78,169 @@ func TestDirectPairURL(t *testing.T) {
 	gotFleet := cr.FleetPairURL("Home")
 	if !strings.HasPrefix(gotFleet, "https://relay.example.com:7443/#r=test-relay-secret&p="+cr.RelayCertPin+"&n=Home") {
 		t.Fatalf("unexpected FleetPairURL: %s", gotFleet)
+	}
+}
+
+func TestDirectPairAddressSelectionAndBackwardCompat(t *testing.T) {
+	validPin := directrelay.CertPin([]byte("pair-addr-relay-cert"))
+
+	// PairAddressHostPort & URLHostIsIP cover domain, IPv4, IPv6, default ports, and secret stripping.
+	for _, tc := range []struct {
+		raw      string
+		wantAddr string
+		wantIP   bool
+	}{
+		{"https://relay.example.com:7443/#r=secret-value&p=" + validPin, "relay.example.com:7443", false},
+		{"https://relay.example.com", "relay.example.com:443", false},
+		{"https://203.0.113.10:7443/h/host_123/#k=tok-secret", "203.0.113.10:7443", true},
+		{"https://203.0.113.10", "203.0.113.10:443", true},
+		{"https://[2001:db8::1]:7443", "[2001:db8::1]:7443", true},
+		{"https://[2001:db8::1]", "[2001:db8::1]:443", true},
+		{"http://192.0.2.10", "192.0.2.10:80", true},
+		{"wss://ddns.example.com", "ddns.example.com:443", false},
+		{"", "", false},
+		{"not-a-url", "", false},
+		{"https://:7443", "", false},
+	} {
+		if got := PairAddressHostPort(tc.raw); got != tc.wantAddr {
+			t.Errorf("PairAddressHostPort(%q) = %q, want %q", tc.raw, got, tc.wantAddr)
+		}
+		if got := URLHostIsIP(tc.raw); got != tc.wantIP {
+			t.Errorf("URLHostIsIP(%q) = %v, want %v", tc.raw, got, tc.wantIP)
+		}
+	}
+
+	// 1. Legacy IP-only direct.json without relay_pair_url loads and pairs as-is.
+	dir := t.TempDir()
+	legacyJSON := `{"enabled":true,"relay_url":"https://203.0.113.10:7443","relay_secret":"test-relay-secret","relay_cert_pin":"` + validPin + `","host_id":"host_legacy_1","host_name":"alice-laptop","relay_trust":true,"token":"tok-legacy"}`
+	if err := os.WriteFile(filepath.Join(dir, "direct.json"), []byte(legacyJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conf, err := LoadDirect(dir)
+	if err != nil {
+		t.Fatalf("LoadDirect legacy IP config: %v", err)
+	}
+	if conf.RelayPairURL != "" || conf.ResolvedRelayPairURL() != "https://203.0.113.10:7443" {
+		t.Fatalf("legacy config pair URL = %q / %q", conf.RelayPairURL, conf.ResolvedRelayPairURL())
+	}
+	if got := conf.PairDisplayAddress(); got != "203.0.113.10:7443" {
+		t.Fatalf("legacy PairDisplayAddress = %q, want 203.0.113.10:7443", got)
+	}
+	st := DirectStatus{Running: true, RelayConnected: true}
+	ipHostQR := conf.PairURL(st, "fallback")
+	ipFleetQR := conf.FleetPairURL("")
+	if PairAddressHostPort(ipHostQR) != "203.0.113.10:7443" || PairAddressHostPort(ipFleetQR) != "203.0.113.10:7443" {
+		t.Fatalf("IP-only QR host:port mismatch: host=%q fleet=%q", ipHostQR, ipFleetQR)
+	}
+	if !strings.Contains(ipHostQR, "k=tok-legacy") || !strings.Contains(ipHostQR, "p="+validPin) ||
+		!strings.Contains(ipFleetQR, "#r=test-relay-secret&p="+validPin) {
+		t.Fatalf("IP-only QR missing secret or pin: host=%q fleet=%q", ipHostQR, ipFleetQR)
+	}
+
+	// 2. Selecting a DDNS domain via RelayPairURL updates both #k= and #r= while preserving token, secret, and cert pin.
+	conf.RelayPairURL = "  https://ddns.example.com:7443  "
+	if err := SaveDirect(dir, conf); err != nil {
+		t.Fatalf("SaveDirect with domain RelayPairURL: %v", err)
+	}
+	saved, err := LoadDirect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.RelayPairURL != "https://ddns.example.com:7443" || saved.RelayURL != "https://203.0.113.10:7443" {
+		t.Fatalf("saved URLs = %+v", saved)
+	}
+	if saved.Token != "tok-legacy" || saved.HostID != "host_legacy_1" || saved.RelaySecret != "test-relay-secret" || saved.RelayCertPin != validPin {
+		t.Fatalf("SaveDirect altered credentials: %+v", saved)
+	}
+	if got := saved.PairDisplayAddress(); got != "ddns.example.com:7443" {
+		t.Fatalf("domain PairDisplayAddress = %q, want ddns.example.com:7443", got)
+	}
+	domHostQR := saved.PairURL(st, "fallback")
+	domFleetQR := saved.FleetPairURL("")
+	if !strings.HasPrefix(domHostQR, "https://ddns.example.com:7443/h/host_legacy_1/#") ||
+		!strings.HasPrefix(domFleetQR, "https://ddns.example.com:7443/#r=test-relay-secret&p="+validPin) {
+		t.Fatalf("domain QR mismatch: host=%q fleet=%q", domHostQR, domFleetQR)
+	}
+	if !strings.Contains(domHostQR, "k=tok-legacy") || !strings.Contains(domHostQR, "p="+validPin) {
+		t.Fatalf("domain single-host QR dropped token or pin: %q", domHostQR)
+	}
+
+	// 3. Invalid RelayPairURL values (malformed, userinfo, secret fragment) are rejected.
+	for _, bad := range []string{
+		"not-a-url",
+		"https://:7443",
+		"https://user@ddns.example.com:7443",
+		"https://ddns.example.com:7443/#r=secret",
+		"https://ddns.example.com:7443/?foo=bar",
+	} {
+		badConf := saved
+		badConf.RelayPairURL = bad
+		if err := SaveDirect(dir, badConf); err == nil {
+			t.Errorf("SaveDirect accepted invalid RelayPairURL %q", bad)
+		}
+	}
+
+	// 4. CLI --pair-url sets and clears the QR pairing address cleanly.
+	t.Setenv("GOREX_DIR", t.TempDir())
+	var out, errOut bytes.Buffer
+	if code := directMainIO([]string{
+		"relay",
+		"--url", "https://203.0.113.10:7443",
+		"--pair-url", "https://ddns.example.com:7443",
+		"--pin", validPin,
+		"--secret", "cli-relay-secret",
+		"--trust-relay",
+	}, &out, &errOut); code != 0 {
+		t.Fatalf("direct relay --pair-url exit=%d stderr=%q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "qr address: ddns.example.com:7443") {
+		t.Fatalf("direct relay status missing qr address: %q", out.String())
+	}
+	cliSaved, err := LoadDirect(StateDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	origToken, origHostID := cliSaved.Token, cliSaved.HostID
+
+	out.Reset()
+	errOut.Reset()
+	if code := directMainIO([]string{"fleet-qr"}, &out, &errOut); code != 0 {
+		t.Fatalf("fleet-qr exit=%d stderr=%q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "https://ddns.example.com:7443/#r=cli-relay-secret&p="+validPin) {
+		t.Fatalf("fleet-qr did not use --pair-url: %q", out.String())
+	}
+
+	// Clearing --pair-url falls back to the IP RelayURL while keeping token, host id, secret, and pin.
+	out.Reset()
+	errOut.Reset()
+	if code := directMainIO([]string{
+		"relay",
+		"--url", "https://203.0.113.10:7443",
+		"--pair-url", "",
+		"--pin", validPin,
+		"--secret", "cli-relay-secret",
+		"--trust-relay",
+	}, &out, &errOut); code != 0 {
+		t.Fatalf("direct relay clear --pair-url exit=%d stderr=%q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "qr address: 203.0.113.10:7443") {
+		t.Fatalf("cleared --pair-url status missing IP qr address: %q", out.String())
+	}
+	cliAfter, err := LoadDirect(StateDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cliAfter.Token != origToken || cliAfter.HostID != origHostID || cliAfter.RelayPairURL != "" {
+		t.Fatalf("clearing --pair-url altered credentials: %+v", cliAfter)
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := directMainIO([]string{"fleet-qr"}, &out, &errOut); code != 0 {
+		t.Fatalf("fleet-qr IP fallback exit=%d stderr=%q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "https://203.0.113.10:7443/#r=cli-relay-secret&p="+validPin) {
+		t.Fatalf("fleet-qr did not fall back to IP RelayURL: %q", out.String())
 	}
 }
 

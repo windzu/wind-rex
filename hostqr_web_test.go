@@ -107,3 +107,49 @@ func TestLocalPairQRWebTab(t *testing.T) {
 		t.Fatalf("no failure line in %q", tt.Texts())
 	}
 }
+
+// TestHostPairQRAddressDisplay verifies that the pairing QR dialog displays the
+// exact host:port and Domain/IP badge while keeping #r= and #k= fragments off screen.
+func TestHostPairQRAddressDisplay(t *testing.T) {
+	isolateSettings(t, "")
+	registerFonts()
+	section, remote, qr := settingsUI.section, remoteUI, remoteUI.pairQR
+	t.Cleanup(func() { settingsUI.section, remoteUI, remoteUI.pairQR = section, remote, qr })
+
+	const secret, token = "secret-fleet-fragment", "secret-host-token"
+	a := &App{}
+	settingsUI.section = "server"
+	remoteUI.direct = rexapi.DirectConfig{
+		Enabled:      true,
+		RelayURL:     "https://203.0.113.10:7443",
+		RelayPairURL: "https://ddns.example.com",
+		RelaySecret:  secret,
+		HostID:       "host_qr_1",
+		HostName:     "dev-box-1",
+		RelayTrust:   true,
+		Token:        token,
+	}
+	remoteUI.directStatus = rexapi.DirectStatus{Running: true, RelayConnected: true}
+
+	tt := ui.NewTester(a.settingsView, 780, 1400)
+	tt.Frame()
+	a.openDirectPairQR()
+	tt.Frame()
+	tt.Frame()
+
+	for _, want := range []string{
+		locales.RemoteDirectQRAddress(),
+		"ddns.example.com:443",
+		locales.RemoteDirectAddrDomain(),
+		"https://ddns.example.com/",
+	} {
+		if !tt.HasText(want) {
+			t.Errorf("Fleet QR dialog missing %q in %q", want, tt.Texts())
+		}
+	}
+	for _, s := range tt.Texts() {
+		if strings.Contains(s, secret) || strings.Contains(s, token) {
+			t.Errorf("secret leaked onto QR dialog: %q", s)
+		}
+	}
+}

@@ -5664,6 +5664,148 @@ func (msgs Messages) RemoteDirectFleetQRHint() string {
 	return Catalog.Format(msgs.locale, "remoteDirectFleetQRHint", nil)
 }
 
+// RemoteDirectQRAddress says "QR pairing address"
+// in the language the app shows.
+//
+// Label showing the exact host:port written into pairing QR codes on
+// Settings › Server and in the pairing QR dialog.
+func RemoteDirectQRAddress() string { return In(i18n.Locale()).RemoteDirectQRAddress() }
+
+// RemoteDirectQRAddress says "QR pairing address"
+// in the language of msgs.
+//
+// Label showing the exact host:port written into pairing QR codes on
+// Settings › Server and in the pairing QR dialog.
+func (msgs Messages) RemoteDirectQRAddress() string {
+	return Catalog.Format(msgs.locale, "remoteDirectQRAddress", nil)
+}
+
+// RemoteDirectPairAddrMode says "Pairing address"
+// in the language the app shows.
+//
+// Row label for choosing whether pairing QR codes use the Relay URL or a
+// custom domain or IP.
+func RemoteDirectPairAddrMode() string { return In(i18n.Locale()).RemoteDirectPairAddrMode() }
+
+// RemoteDirectPairAddrMode says "Pairing address"
+// in the language of msgs.
+//
+// Row label for choosing whether pairing QR codes use the Relay URL or a
+// custom domain or IP.
+func (msgs Messages) RemoteDirectPairAddrMode() string {
+	return Catalog.Format(msgs.locale, "remoteDirectPairAddrMode", nil)
+}
+
+// RemoteDirectPairAddrSame says "Use Relay URL"
+// in the language the app shows.
+//
+// Segmented control option: write the Relay URL into pairing QR codes.
+func RemoteDirectPairAddrSame() string { return In(i18n.Locale()).RemoteDirectPairAddrSame() }
+
+// RemoteDirectPairAddrSame says "Use Relay URL"
+// in the language of msgs.
+//
+// Segmented control option: write the Relay URL into pairing QR codes.
+func (msgs Messages) RemoteDirectPairAddrSame() string {
+	return Catalog.Format(msgs.locale, "remoteDirectPairAddrSame", nil)
+}
+
+// RemoteDirectPairAddrCustom says "Custom"
+// in the language the app shows.
+//
+// Segmented control option: write a custom domain (DDNS) or IP URL into
+// pairing QR codes.
+func RemoteDirectPairAddrCustom() string { return In(i18n.Locale()).RemoteDirectPairAddrCustom() }
+
+// RemoteDirectPairAddrCustom says "Custom"
+// in the language of msgs.
+//
+// Segmented control option: write a custom domain (DDNS) or IP URL into
+// pairing QR codes.
+func (msgs Messages) RemoteDirectPairAddrCustom() string {
+	return Catalog.Format(msgs.locale, "remoteDirectPairAddrCustom", nil)
+}
+
+// RemoteDirectPairURL says "Custom pairing URL"
+// in the language the app shows.
+//
+// Field label: optional relay URL (domain or IP) written into Relay Fleet
+// and single-host pairing QR codes.
+func RemoteDirectPairURL() string { return In(i18n.Locale()).RemoteDirectPairURL() }
+
+// RemoteDirectPairURL says "Custom pairing URL"
+// in the language of msgs.
+//
+// Field label: optional relay URL (domain or IP) written into Relay Fleet
+// and single-host pairing QR codes.
+func (msgs Messages) RemoteDirectPairURL() string {
+	return Catalog.Format(msgs.locale, "remoteDirectPairURL", nil)
+}
+
+// RemoteDirectPairAddrNote says "DDNS domains suit dynamic public IPs; a static IP also works directly. Saving applies the chosen address to both Rela…"
+// in the language the app shows.
+//
+// Concise guidance under the pairing QR address selector on Settings ›
+// Server.
+func RemoteDirectPairAddrNote() string { return In(i18n.Locale()).RemoteDirectPairAddrNote() }
+
+// RemoteDirectPairAddrNote says "DDNS domains suit dynamic public IPs; a static IP also works directly. Saving applies the chosen address to both Rela…"
+// in the language of msgs.
+//
+// Concise guidance under the pairing QR address selector on Settings ›
+// Server.
+func (msgs Messages) RemoteDirectPairAddrNote() string {
+	return Catalog.Format(msgs.locale, "remoteDirectPairAddrNote", nil)
+}
+
+// RemoteDirectPairAddrUnsaved says "Unsaved QR address: {address}"
+// in the language the app shows.
+//
+// Preview hint shown when the edited relay pairing address differs from the
+// saved one.
+func RemoteDirectPairAddrUnsaved(address string) string {
+	return In(i18n.Locale()).RemoteDirectPairAddrUnsaved(address)
+}
+
+// RemoteDirectPairAddrUnsaved says "Unsaved QR address: {address}"
+// in the language of msgs.
+//
+// Preview hint shown when the edited relay pairing address differs from the
+// saved one.
+func (msgs Messages) RemoteDirectPairAddrUnsaved(address string) string {
+	return Catalog.Format(msgs.locale, "remoteDirectPairAddrUnsaved", map[string]any{"address": address})
+}
+
+// RemoteDirectAddrDomain says "Domain"
+// in the language the app shows.
+//
+// Badge label indicating the pairing QR address uses a domain name such as
+// DDNS.
+func RemoteDirectAddrDomain() string { return In(i18n.Locale()).RemoteDirectAddrDomain() }
+
+// RemoteDirectAddrDomain says "Domain"
+// in the language of msgs.
+//
+// Badge label indicating the pairing QR address uses a domain name such as
+// DDNS.
+func (msgs Messages) RemoteDirectAddrDomain() string {
+	return Catalog.Format(msgs.locale, "remoteDirectAddrDomain", nil)
+}
+
+// RemoteDirectAddrIP says "IP"
+// in the language the app shows.
+//
+// Badge label indicating the pairing QR address uses a numeric IP address.
+func RemoteDirectAddrIP() string { return In(i18n.Locale()).RemoteDirectAddrIP() }
+
+// RemoteDirectAddrIP says "IP"
+// in the language of msgs.
+//
+// Badge label indicating the pairing QR address uses a numeric IP address.
+func (msgs Messages) RemoteDirectAddrIP() string {
+	return Catalog.Format(msgs.locale, "remoteDirectAddrIP", nil)
+}
+
 // RemoteApiTitle says "Local API"
 // in the language the app shows.
 //

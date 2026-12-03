@@ -41,7 +41,7 @@ After removing the built-in coordination server (`internal/coord`) and Tailscale
 
 1. On each host, the user connects to their self-hosted `windrex-relay` with a readable display name and opts into relay fleet access: `gorex rexapi direct relay --url https://relay.example.com:7443 --pin <pin> --secret <secret> --name gpu-node-1 --trust-relay` (or toggles "Allow Relay Fleet Access" in Desktop Settings › Server).
 2. The host registers on `/relay/host?id=<host_id>&name=gpu-node-1&fleet_auth=1` and appears in `GET /api/hosts` with `"fleet_auth": true`.
-3. From Desktop Settings › Server › Direct / Relay Access (or CLI `gorex rexapi direct fleet-qr` / `direct qr --fleet`), the user opens the pairing QR dialog. When `RelayURL`, `RelaySecret`, and `RelayTrust` are all set, the dialog shows a two-tab segmented control: **Relay Fleet** (`#r=`, default) and **This Host** (`#k=`). Neither tab renders the secret fragment on screen, and copying writes to the clipboard with `Concealed: true`.
+3. From Desktop Settings › Server › Direct / Relay Access (or CLI `gorex rexapi direct fleet-qr` / `direct qr --fleet`), the user opens the pairing QR dialog. Before opening the QR dialog, the user may use an IP-only `RelayURL` directly, or choose between using `RelayURL` and a custom `RelayPairURL` (for example, choosing a DDNS domain for dynamic public IPs or a static IP directly). Settings › Server and the pairing QR dialog both display the exact `host:port` (and whether it is a Domain or IP) written into the QR code without ever exposing the `#r=` or `#k=` secret fragment. Saving a new address updates both Relay Fleet (`#r=`) and single-host (`#k=`) QR codes while keeping the current token, relay secret, and TLS certificate pin validation. When `RelayURL`, `RelaySecret`, and `RelayTrust` are all set, the dialog shows a two-tab segmented control: **Relay Fleet** (`#r=`, default) and **This Host** (`#k=`). Neither tab renders the secret fragment on screen, and copying writes to the clipboard with `Concealed: true`.
 4. On Desktop Settings › Remote Hosts, clicking **Add Remote Host…** accepts either a single-host `#k=` URL or a `#r=` Fleet URL. Pasting a `#r=` URL verifies it against `GET /api/hosts` (enforcing `p=` if set), persists the relay to `<GOREX_DIR>/relays.json` (`0600`), and lists discovered online hosts under **Relay Fleets**.
 5. The discovered list excludes this machine's own `host_id` (read from `rexapi/direct.json`) by marking it as **This machine**, marks already-saved hosts as **Added**, marks hosts with `fleet_auth: false` as **Needs single-host QR**, and offers **Add** per host and **Add All** for one-click import and connection over `/api/v1/rex-tunnel` using `DeriveFleetToken`.
 
@@ -85,8 +85,10 @@ Both Go (`internal/directrelay`) and Swift (`GoRexTests`) pin this exact vector 
 
 #### 4. Host configuration and admission
 
-- `DirectConfig` (`rexapi/direct.json`) adds optional `host_name` (`HostName string`, `omitempty`) and `relay_trust` (`RelayTrust bool`, `omitempty`).
-- Changing `HostName` or `RelayTrust` triggers `relayChanged` in `directListener.apply`, closing the previous relay tunnel and re-registering atomically with the new metadata. Turning `RelayTrust` off drops active relayed tunnels immediately.
+- `DirectConfig` (`rexapi/direct.json`) adds optional `host_name` (`HostName string`, `omitempty`), `relay_trust` (`RelayTrust bool`, `omitempty`), and `relay_pair_url` (`RelayPairURL string`, `omitempty`).
+- `DirectConfig.ResolvedRelayPairURL` returns `RelayPairURL` when set, else `RelayURL`. Both `PairURL` (`#k=`) and `FleetPairURL` (`#r=`) use `ResolvedRelayPairURL` while preserving `Token`, `RelaySecret`, and `RelayCertPin`.
+- `PairAddressHostPort` extracts the canonical `host:port` (with default port 443 for `https`/`wss` and 80 for `http`/`ws`) and strips paths, queries, credentials, and secret fragments. Settings › Server, the pairing QR dialog, and CLI `direct status` all call this helper so the displayed address always matches the QR payload.
+- Changing `HostName` or `RelayTrust` triggers `relayChanged` in `directListener.apply`, closing the previous relay tunnel and re-registering atomically with the new metadata. Changing only `RelayPairURL` updates QR generation without dropping the active outbound relay tunnel. Turning `RelayTrust` off drops active relayed tunnels immediately.
 - `directListener.admit` always checks `DirectConfig.Token` in constant time. Only when `transport == transportRelay && conf.RelayTrust && conf.RelaySecret != "" && conf.HostID != ""` does it also check `DeriveFleetToken(conf.RelaySecret, conf.HostID)` in constant time.
 
 #### 5. Desktop relay store (`relays.json`)
@@ -114,7 +116,7 @@ Both Go (`internal/directrelay`) and Swift (`GoRexTests`) pin this exact vector 
 
 - `internal/directrelay/fleet.go`: `FleetTokenDomain`, `DeriveFleetToken`, `FleetTarget`, `IsFleetURL`, `ParseFleetURL`, `FormatFleetURL`, `SanitizeFleetURL`, and `FleetHostPairURL`.
 - `internal/directrelay/server.go` and `internal/directrelay/client.go`: `HostInfo.FleetAuth`, `ClientConfig.FleetAuth`, `RelayRegisterURLWithOptions`, and `fleet_auth` parsing in `handleHost`.
-- `internal/rexapi/direct.go` and `internal/rexapi/directcli.go`: `DirectConfig.HostName`, `DirectConfig.RelayTrust`, `ResolvedHostName`, `FleetPairURL`, `transportRelay`-only fleet token admission in `directListener.admit`, CLI `--name` / `--trust-relay` / `direct fleet-qr` / `direct qr --fleet`.
+- `internal/rexapi/direct.go` and `internal/rexapi/directcli.go`: `DirectConfig.HostName`, `DirectConfig.RelayTrust`, `DirectConfig.RelayPairURL`, `ResolvedHostName`, `ResolvedRelayPairURL`, `PairDisplayAddress`, `PairAddressHostPort`, `URLHostIsIP`, `FleetPairURL`, `transportRelay`-only fleet token admission in `directListener.admit`, CLI `--name` / `--pair-url` / `--trust-relay` / `direct fleet-qr` / `direct qr --fleet`.
 - `cmd/windrex-relay/main.go` and `cmd/windrex-server/main.go`: relay startup guidance with `--trust-relay` and Fleet URL template (secret redacted), server status `hostName` and `relayTrust` fields.
 - `internal/hosts/hosts.go` and `internal/hosts/relays.go`: optional `RelayID`/`RelayHostID` on `Host`, and `relays.json` `LoadRelays`/`SaveRelays` (`0600`, refuses overwrite on parse error).
 - `remoteview.go`, `hostqr.go`, `settingsview.go`, `hostsview.go`, `relays.go`, `locales/{en,zh-Hans}.json`, and `locales/catalog_gen.go`: Settings › Server Display Name, Allow Relay Fleet Access toggle, 2-tab QR sheet (`Relay Fleet` vs `This Host`), and Settings › Remote Hosts `#r=` paste + Relay Fleets discovery list with local `host_id` exclusion and 1-click import.
@@ -135,7 +137,8 @@ Both Go (`internal/directrelay`) and Swift (`GoRexTests`) pin this exact vector 
 
 ## Migration
 
-- Existing `rexapi/direct.json` files without `host_name` or `relay_trust` default to `""` (OS hostname fallback) and `false` (fleet auth disabled).
+- Existing `rexapi/direct.json` files without `host_name`, `relay_trust`, or `relay_pair_url` default to `""` (OS hostname fallback), `false` (fleet auth disabled), and `""` (QR codes use `relay_url`, including IP-only relay URLs).
+- Existing IP-based `hosts.json` and `relays.json` records continue to work unchanged.
 - Existing `hosts.json` files without `relay_id` or `relay_host_id` load unchanged.
 - Existing hosts that omit `fleet_auth` on `/relay/host` register cleanly with `fleet_auth: false`.
 - Older clients that only parse `#k=` safely reject `#r=` URLs without saving broken records.
@@ -145,7 +148,7 @@ Both Go (`internal/directrelay`) and Swift (`GoRexTests`) pin this exact vector 
 - Pinned HMAC vector and URL parsing: unit tests in `internal/directrelay/relay_test.go` verify `DeriveFleetToken("test-relay-secret", "host-abc-123") == "3tFr5S1FzWIelzutS1758Y4jbi00QWxKIIQuCYVYtik"`, `ParseFleetURL`, `FormatFleetURL`, `fleet_auth` registration, and `DiscoverHosts`.
 - End-to-end tunnel and transport boundary: unit tests in `internal/rexapi/direct_tunnel_test.go` and `internal/rexapi/direct_test.go` verify a host with `RelayTrust: true` is discovered via `DiscoverHosts`, admits `DeriveFleetToken` over `/api/v1/rex-tunnel` and `/api/control` on `transportRelay`, rejects the exact same derived fleet token on `transportDirect`, and drops access when `RelayTrust` is turned off.
 - Persistence and backward compatibility: unit tests in `internal/hosts/relays_test.go` verify `relays.json` `0600` permissions, round-trip, and refusal to overwrite invalid JSON.
-- Desktop UI and design tokens: headless `ui.NewTester` tests in `remoteview_test.go` and `hosts_test.go` cover Display Name, Relay Trust toggle, 2-tab Fleet/Host QR sheet (no secret leak), `#r=` paste, local `host_id` exclusion, 1-click Add All, plus `TestDesignTokens`, `TestGlassInk`, and `TestCatalogsAgree`.
+- Desktop UI and design tokens: headless `ui.NewTester` tests in `remoteview_test.go` and `hosts_test.go` cover Display Name, Relay Trust toggle, IP-only relay pairing, Domain vs IP pairing address selection and persistence, exact QR `host:port` display matching `#r=` and `#k=` payloads (no secret leak), `#r=` paste, local `host_id` exclusion, 1-click Add All, plus `TestDesignTokens`, `TestGlassInk`, and `TestCatalogsAgree`.
 - Visual verification: Light and Dark `GOREX_DEBUG` screenshots of Settings › Server (Fleet QR sheet, Display Name, Relay Trust) and Settings › Remote Hosts (Relay Fleets discovery) using made-up data (`alice-laptop`, `dev-box-1`, `gpu-node-1`).
 
 ## Phases
