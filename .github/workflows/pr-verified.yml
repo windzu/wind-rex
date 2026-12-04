@@ -1,11 +1,11 @@
 name: PR verified
 
 # A pull request says how it was verified: a "Verified:" line in its body.
-# pull_request_target runs this file from the base branch, so the pull request
-# cannot change its own gate. For that reason this workflow never checks out
-# or runs the pull request's code: it reads the title and body only.
+# Uses pull_request (not pull_request_target, which GitHub blocks by default
+# in public repos). This workflow never checks out or runs the pull request's
+# code: it reads the title and body only with empty permissions.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions: {}

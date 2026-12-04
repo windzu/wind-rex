@@ -2,10 +2,12 @@ name: Delete shots
 
 # A merged PR's screenshots branch, shots/pr-<number>, is deleted: the repo
 # is public, and the shots are for the review. A PR without one is a no-op.
-# pull_request_target runs from main and checks nothing out.
+# Uses pull_request (not pull_request_target, which GitHub blocks by default
+# in public repos), checks nothing out, and skips fork PRs since only same-repo
+# PRs receive contents: write on pull_request.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
     branches: [main]
 
@@ -14,7 +16,7 @@ permissions:
 
 jobs:
   delete:
-    if: github.event.pull_request.merged
+    if: github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
