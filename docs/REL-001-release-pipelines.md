@@ -3,12 +3,12 @@ name: REL-001
 description: "WindRex release pipelines for iOS TestFlight and macOS/Windows desktop packages, covering cloud-managed signing, entitlement verification, notarization, auto-updates and version alignment. Use when you change release workflows, mygo.json release metadata, or ios/scripts/upload."
 metadata:
   created: "2026-11-26"
-  updated: "2026-11-26"
+  updated: "2026-12-03"
 ---
 
 # REL-001: WindRex release pipelines
 
-Status: phase 1 built (#37). Version policy decided; signing credentials onboarding and first live releases are open.
+Status: phase 1 built (#37). Version policy decided; Linux headless server (`server-v0.56.1`) published on GitHub Releases; desktop and iOS signing credentials onboarding are open.
 
 This document defines WindRex's independent release pipelines for iOS TestFlight (issue #27) and macOS/Windows desktop builds (issue #29). It records the workflow triggers, entitlement checks, secret contracts, auto-updater setup and owner-approved release versioning decisions from `docs/irreversible.md`.
 
@@ -44,12 +44,12 @@ WindRex started from GoRex `v0.56.1` with two release gaps. First, `.github/work
 
 #### Desktop release and auto-update
 
-1. A maintainer pushes a `desktop-v<version>` tag (WindRex's approved desktop tag prefix, isolated from `server-v*`; `v<version>` also triggers the workflow if a unified tag is ever needed) or runs `.github/workflows/release-desktop.yml` via `workflow_dispatch` with `target: all|macos|windows` and optional `publish: true`.
+1. A maintainer pushes a `desktop-v<version>` tag (WindRex's approved desktop tag prefix, isolated from `server-v*`; `v<version>` also triggers the workflow if a unified tag is ever needed) or runs `.github/workflows/release-desktop.yml` via `workflow_dispatch` with `target: all|macos|windows`, optional `publish: true`, and optional `draft: true` (default `false` publishes immediately).
 2. The `validate` job checks that any pushed tag matches `mygo.json`'s `version` and exits early on a mismatch.
 3. The `macos` job runs on `vars.WINDREX_DESKTOP_MACOS_RUNNER || 'macos-latest'`. When Developer ID secrets are set, it creates an ephemeral keychain in `$RUNNER_TEMP`, imports the `.p12`, stores notarization credentials (via App Store Connect API key or Apple ID), injects `macos.signingIdentity` and `macos.notarize` into the build-time `mygo.json`, and builds a signed, notarized `darwin/arm64` DMG with `go tool mygo build`. When secrets are absent, it builds an ad-hoc signed `.app` and DMG so maintainers can validate packaging before signing onboarding.
 4. The `windows` job runs on `ubuntu-latest` with `nsis` and `osslsigncode`. When `WINDOWS_CERTIFICATE_PFX` is set, it decodes the certificate into `$RUNNER_TEMP` and signs the executable, uninstaller and NSIS setup installer via `go tool mygo build -platform windows/amd64`. When secrets are absent, it produces an unsigned NSIS installer.
 5. When `mygo.json` contains `updates.publicKey` (or `vars.WINDREX_UPDATER_PUBLIC_KEY` is configured) and `secrets.MYGO_UPDATER_PRIVATE_KEY` is present, `go tool mygo build` embeds WindRex's update feed and Ed25519 public key into the binaries and writes signed `.tar.gz` archives, binary `.delta` patches (for the previous 3 published versions) and `update-<target>.json` manifests.
-6. The `release` job downloads all built platform artifacts, generates and verifies `SHA256SUMS`, and on a tag push or `publish=true` creates or updates a draft GitHub Release pinned to `--target "$GITHUB_SHA"`. It uploads installers, archives, deltas and `SHA256SUMS` first, and uploads `update-*.json` manifests last so installed apps never read a manifest whose archive is missing.
+6. The `release` job downloads all built platform artifacts, generates and verifies `SHA256SUMS`, and on a tag push or `publish=true` publishes the GitHub Release directly (or stages a draft when `draft=true`), pinned to `--target "$GITHUB_SHA"`. It uploads installers, archives, deltas and `SHA256SUMS` first, and uploads `update-*.json` manifests last so installed apps never read a manifest whose archive is missing. When an existing draft release is updated with `draft=false`, the job publishes it with `--draft=false` after uploading assets.
 7. When an installed WindRex desktop app installs an update, `main.go` runs `updater.OnInstalled`, which calls `st.upgradeServer()` so the background session server upgrades in place and keeps running shells alive.
 
 ### Model
@@ -113,7 +113,7 @@ If the Apple Developer account holder chooses Xcode Cloud instead of GitHub Acti
 - `.github/workflows/testflight.yml`: Hardened TestFlight workflow supporting `workflow_dispatch` (`upload` or `export`) and `ios-v*` tag triggers, preflight secret validation, entitlement summary output and bilingual `WhatToTest` sync.
 - `ios/scripts/verify-entitlements`: Standalone entitlement verifier using `codesign -d --entitlements :-` and `python3 -I` `plistlib` parsing for both `.app` bundles and `.ipa` archives.
 - `ios/scripts/upload`: Calls `scripts/verify-entitlements` on the signed archive `.app` and on exported `build/export/GoRex.ipa` before upload.
-- `.github/workflows/release-desktop.yml`: Dedicated desktop release workflow for `darwin/arm64` and `windows/amd64` with optional signing/notarization hooks, default `desktop-v` updater tag prefix, `SHA256SUMS` verification and draft GitHub Release publishing.
+- `.github/workflows/release-desktop.yml`: Dedicated desktop release workflow for `darwin/arm64` and `windows/amd64` with optional signing/notarization hooks, default `desktop-v` updater tag prefix, `SHA256SUMS` verification and direct GitHub Release publishing (with optional `draft` mode).
 - `mygo.json`: Declares WindRex desktop metadata (`name`, `slug`, `identifier`, `publisher`, `copyright`, `macos.dmgTitle`, `windows.displayName`) while keeping `version` at `0.56.1` until the first WindRex desktop release bump (`0.57.0` or higher) once the updater keypair is provisioned; `updates` stays omitted until `updates.publicKey` exists because `mygo` validates it on every run.
 
 ## Alternatives
@@ -147,7 +147,7 @@ Both irreversible release decisions from `docs/irreversible.md` are owner-approv
 
 - **Policy**: Use `updates.tagPrefix: "desktop-v"` (already the default in `.github/workflows/release-desktop.yml`) and keep `mygo.json` at `"0.56.1"` until the first WindRex desktop release bump (for example `"0.57.0"`) once the Ed25519 updater signing keypair is provisioned.
 - **What it affects**: `desktop-v*` isolates desktop auto-update feeds from `server-v*` releases in `.github/workflows/release-server.yml`, so headless server releases never overwrite the desktop updater feed. Monotonic bumps above `0.56.1` ensure existing `0.56.1` installs detect the first WindRex release as newer. `mygo.json` omits `updates` until `updates.publicKey` is generated so `go tool mygo dev` and `go tool mygo build` continue validating locally.
-- **How to check**: When provisioning the updater keypair, commit `updates` (`github: "windzu/wind-rex"`, `publicKey: "<mygo-update.pub>"`, `tagPrefix: "desktop-v"`) in `mygo.json`, verify `update-darwin-arm64.json` and `update-windows-amd64.json` on the draft `desktop-v<version>` release, and test an upgrade from version `N` to `N+1` while a local session server keeps a running shell alive.
+- **How to check**: When provisioning the updater keypair, commit `updates` (`github: "windzu/wind-rex"`, `publicKey: "<mygo-update.pub>"`, `tagPrefix: "desktop-v"`) in `mygo.json`, verify `update-darwin-arm64.json` and `update-windows-amd64.json` on the `desktop-v<version>` release, and test an upgrade from version `N` to `N+1` while a local session server keeps a running shell alive.
 - **If it fails**: Because published release tags and Ed25519 updater keys cannot be silently replaced for installed clients, publish a higher semver patch rather than deleting or retagging a live release.
 
 ## Tests
@@ -156,13 +156,13 @@ Both irreversible release decisions from `docs/irreversible.md` are owner-approv
 - Shell syntax: `bash -n ios/scripts/upload ios/scripts/verify-entitlements`.
 - Entitlement gate (pass and known-bad fail): run `ios/scripts/verify-entitlements` on a temporary ad-hoc signed dummy `.app` and `.ipa` with all required entitlements (expect exit 0) and on bundles missing App Group, iCloud KVS, Push or containing unexpanded `$(TeamIdentifierPrefix)` (expect non-zero exit).
 - Desktop metadata validation: run `go test . -run TestWorkflowsTargetFork` and verify `mygo.json` parses cleanly with `go tool mygo build` / `jq`.
-- End-to-end onboarding verification (after secrets are set): run `testflight.yml` with `destination=export` first, then `destination=upload`; run `release-desktop.yml` via `workflow_dispatch` (`publish=false`), then tag a draft `desktop-v<version>` release and verify upgrade preserves running terminal sessions (`docs/invariants.md`).
+- End-to-end onboarding verification (after secrets are set): run `testflight.yml` with `destination=export` first, then `destination=upload`; run `release-desktop.yml` via `workflow_dispatch` (`publish=false`, then optionally `publish=true` with `draft=true`), then tag a `desktop-v<version>` release and verify upgrade preserves running terminal sessions (`docs/invariants.md`).
 
 ## Phases
 
 1. Workflow hardening, entitlement verification script, desktop release pipeline and release documentation (#37).
-2. Owner approval and documentation of iOS `1.1` initial submission track and desktop `desktop-v` monotonic versioning policy (this PR).
-3. Provision Apple, Windows and Ed25519 signing secrets, commit `updates` (`tagPrefix: "desktop-v"` and `publicKey`) and bump `mygo.json` (for example `0.57.0`), then run the first live TestFlight upload and first signed desktop draft release with in-place server upgrade verification.
+2. Owner approval and documentation of iOS `1.1` initial submission track and desktop `desktop-v` monotonic versioning policy, plus direct GitHub Release publishing with optional `draft` mode.
+3. Provision Apple, Windows and Ed25519 signing secrets, commit `updates` (`tagPrefix: "desktop-v"` and `publicKey`) and bump `mygo.json` (for example `0.57.0`), then run the first live TestFlight upload and first signed desktop release with in-place server upgrade verification.
 
 ## Open questions
 

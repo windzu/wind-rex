@@ -19,7 +19,12 @@ on:
         type: string
         default: ''
       publish:
-        description: 'Create or update a draft GitHub Release (false = workflow artifacts only)'
+        description: 'Create or update a GitHub Release (false = workflow artifacts only)'
+        required: false
+        type: boolean
+        default: false
+      draft:
+        description: 'Create as draft instead of publishing immediately'
         required: false
         type: boolean
         default: false
@@ -296,7 +301,7 @@ jobs:
           name: desktop-release-checksums
           path: release-assets/SHA256SUMS
           if-no-files-found: error
-      - name: Publish draft GitHub Release
+      - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/') || inputs.publish == true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -304,6 +309,7 @@ jobs:
           VERSION: ${{ needs.validate.outputs.version }}
           TAG_PREFIX: ${{ needs.validate.outputs.tag_prefix }}
           COMMIT_SHA: ${{ github.sha }}
+          DRAFT: ${{ inputs.draft }}
         run: |
           notes=""
           if [[ -f CHANGELOG.md ]]; then
@@ -326,10 +332,11 @@ jobs:
             notes="WindRex desktop release ${TAG} (macOS darwin/arm64 DMG and Windows windows/amd64 NSIS installer, with SHA256SUMS)."
           fi
 
-          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
-            if [[ $draft == true ]]; then
-              gh release edit "$TAG" --target "$COMMIT_SHA" >/dev/null
-            fi
+          shopt -s nullglob
+          primary=(release-assets/*.dmg release-assets/*-setup-*.exe release-assets/*.tar.gz release-assets/*.delta release-assets/install.sh release-assets/install.ps1 release-assets/SHA256SUMS)
+          manifests=(release-assets/update-*.json)
+
+          if is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
             # Preserve checksums from other platforms or server-v*/v* jobs already on this release.
             if gh release download "$TAG" --pattern SHA256SUMS --dir "$RUNNER_TEMP/prev-sums" 2>/dev/null && [[ -f "$RUNNER_TEMP/prev-sums/SHA256SUMS" ]]; then
               python3 -I -c '
@@ -345,8 +352,30 @@ jobs:
           ' "$RUNNER_TEMP/prev-sums/SHA256SUMS" release-assets/SHA256SUMS
               rm -rf "$RUNNER_TEMP/prev-sums"
             fi
+
+            if [[ ${#primary[@]} -gt 0 ]]; then
+              gh release upload "$TAG" "${primary[@]}" --clobber
+            fi
+            # Upload update manifests last so installed apps never observe a manifest pointing at missing assets.
+            if [[ ${#manifests[@]} -gt 0 ]]; then
+              gh release upload "$TAG" "${manifests[@]}" --clobber
+            fi
+
+            if [[ $is_draft == true ]]; then
+              edit_args=(release edit "$TAG" --target "$COMMIT_SHA")
+              if [[ $DRAFT != true ]]; then
+                edit_args+=(--draft=false)
+                if [[ $TAG_PREFIX != v ]]; then
+                  edit_args+=(--latest=false)
+                fi
+              fi
+              gh "${edit_args[@]}" >/dev/null
+            fi
           else
-            create_args=(release create "$TAG" --draft --target "$COMMIT_SHA" --title "WindRex Desktop ${TAG}" --notes "$notes")
+            create_args=(release create "$TAG" "${primary[@]}" "${manifests[@]}" --target "$COMMIT_SHA" --title "WindRex Desktop ${TAG}" --notes "$notes")
+            if [[ $DRAFT == true ]]; then
+              create_args+=(--draft)
+            fi
             if [[ $TAG_PREFIX != v ]]; then
               create_args+=(--latest=false)
             fi
@@ -354,15 +383,4 @@ jobs:
               create_args+=(--prerelease)
             fi
             gh "${create_args[@]}"
-          fi
-
-          shopt -s nullglob
-          primary=(release-assets/*.dmg release-assets/*-setup-*.exe release-assets/*.tar.gz release-assets/*.delta release-assets/install.sh release-assets/install.ps1 release-assets/SHA256SUMS)
-          manifests=(release-assets/update-*.json)
-          if [[ ${#primary[@]} -gt 0 ]]; then
-            gh release upload "$TAG" "${primary[@]}" --clobber
-          fi
-          # Upload update manifests last so installed apps never observe a manifest pointing at missing assets.
-          if [[ ${#manifests[@]} -gt 0 ]]; then
-            gh release upload "$TAG" "${manifests[@]}" --clobber
           fi

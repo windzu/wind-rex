@@ -34,16 +34,16 @@ WindRex 基于 [GoRex](https://github.com/si-mods/gorex) `v0.56.1` 独立演进�
 
 ## 各端能力与当前状态
 
-> **发布状态说明：** 目前仓库尚未发布预构建的 GitHub Releases 二进制包，也尚未开放公开 TestFlight 链接。桌面端、iOS、Linux 服务端、Web 端及 `windrex-relay` 均已支持从源码本地构建与运行。
+> **发布状态说明：** Linux 预构建 `windrex-server` 与 `windrex-relay` 二进制包（支持 `linux/amd64` 与 `linux/arm64`，内置 `libghostty-vt.so` 与 `SHA256SUMS` 校验）现已在 [GitHub Releases](https://github.com/windzu/wind-rex/releases) 正式发布，可直接通过 [`scripts/install-server.sh`](scripts/install-server.sh) 安装与原地热升级。签名 macOS `.dmg`、Windows 安装程序与公开 TestFlight 链接仍在筹备中，目前均可从源码本地构建与运行。
 
 | 平台 | 角色 | 已支持能力 | 当前获取方式 |
 |---|---|---|---|
 | **macOS**（13.0+） | 桌面客户端 + 本地 Host | 持久标签与分屏、紧凑项目侧边栏、Ghostty 配置/主题、远程主机、Markdown 便签窗格、Teleport | 从源码构建（`go tool mygo dev` / `build`）· 签名 `.dmg` 待发布 |
 | **iOS / iPadOS** | 移动端远程客户端 | 原生 Ghostty Metal 终端、蜂窝直连 TLS &amp; 中继、扫码配对、灵动岛实时活动、小组件、紧凑项目/会话列表 | 使用 Xcode 本地构建（`ios/GoRex.xcodeproj`）· TestFlight 分发接入中 |
-| **Linux** | 无头 Host + 桌面端 | 持久会话服务（`-server`）、原地热升级、直连 TLS / 中继接入、systemd 共享服务、桌面 GUI | 从源码构建（`go build`）· 安装包待发布 |
+| **Linux** | 无头 Host + 桌面端 | 持久会话服务（`-server`）、原地热升级、直连 TLS / 中继接入、systemd 共享服务、桌面 GUI | 已在 [GitHub Releases](https://github.com/windzu/wind-rex/releases) 发布 `windrex-server` 预构建包（`scripts/install-server.sh`）· 桌面 GUI 从源码构建 |
 | **Windows**（10 1809+） | 桌面客户端 + 本地 Host | ConPTY 会话服务、自绘标题栏、远程主机、Ghostty 配置 | 从源码构建（`go tool mygo build`）· 安装程序待发布 |
 | **Web（`web/`）** | 可选本地 / 自托管远程客户端 | 基于 `libghostty-vt` WASM 的多主机远程终端、分屏、主题设置，无需本地后台（已移除托管部署与 PWA 外壳，见 [`DSK-010`](docs/DSK-010-trim-browser-and-web.md)） | 本地运行（`npm run dev`）或自托管静态构建（`npm run build`） |
-| **`windrex-relay`** | 自托管无状态中继服务 | 通过单条主机出站 TLS WebSocket 桥接内网主机与 iOS/远程客户端，不落盘任何凭证 | 从源码构建（`go build ./cmd/windrex-relay`） |
+| **`windrex-relay`** | 自托管无状态中继服务 | 通过单条主机出站 TLS WebSocket 桥接内网主机与 iOS/远程客户端，不落盘任何凭证 | 已在 [GitHub Releases](https://github.com/windzu/wind-rex/releases) 发布 Linux 预构建包（`scripts/install-server.sh --with-relay`）或从源码构建 |
 
 ## 界面预览与架构总览
 

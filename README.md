@@ -34,16 +34,16 @@ WindRex is an independently developed fork of [GoRex](https://github.com/si-mods
 
 ## Platform Support &amp; Current Status
 
-> **Release status:** WindRex does not have published GitHub Releases or public TestFlight links yet. All clients, the Linux session server, and `windrex-relay` can be built and run from source today.
+> **Release status:** Prebuilt Linux `windrex-server` and `windrex-relay` binaries (`linux/amd64` and `linux/arm64`, with bundled `libghostty-vt.so` and `SHA256SUMS`) are now published on [GitHub Releases](https://github.com/windzu/wind-rex/releases) and installable via [`scripts/install-server.sh`](scripts/install-server.sh). Signed macOS `.dmg`, Windows installers, and public TestFlight links are still pending—those clients can be built and run from source today.
 
 | Platform | Role | Capabilities | Availability |
 |---|---|---|---|
 | **macOS** (13.0+) | Desktop client + local host | Persistent tabs/splits, compact project sidebar, Ghostty themes/config, remote hosts, Markdown note panes, Teleport | Build from source (`go tool mygo build` / `dev`) · Signed `.dmg` pending |
 | **iOS / iPadOS** | Remote mobile client | Native Ghostty Metal terminal, Direct TLS &amp; Relay over cellular, QR pairing, Live Activities, Widgets, compact project &amp; session lists | Build with Xcode (`ios/GoRex.xcodeproj`) · TestFlight onboarding in progress |
-| **Linux** | Headless host + desktop | Persistent session server (`-server`), in-place upgrades, Direct TLS / relay host, shared systemd service, desktop GUI | Build from source (`go build`) · Packages pending |
+| **Linux** | Headless host + desktop | Persistent session server (`-server`), in-place upgrades, Direct TLS / relay host, shared systemd service, desktop GUI | Prebuilt `windrex-server` tarballs on [GitHub Releases](https://github.com/windzu/wind-rex/releases) (`scripts/install-server.sh`) · Desktop GUI from source |
 | **Windows** (10 1809+) | Desktop client + local host | ConPTY session server, custom title bar, remote hosts, Ghostty config | Build from source (`go tool mygo build`) · Installer pending |
 | **Web (`web/`)** | Optional local / self-hosted remote client | Multi-host browser terminal powered by `libghostty-vt` WASM, split panes, themes, no local daemon required (no hosted service or PWA shell; see [`DSK-010`](docs/DSK-010-trim-browser-and-web.md)) | Run locally (`npm run dev`) or self-host static `npm run build` |
-| **`windrex-relay`** | Stateless reverse-proxy relay | Bridges hosts behind NAT to iOS/remote clients over a single outbound TLS WebSocket with zero stored state | Build from source (`go build ./cmd/windrex-relay`) |
+| **`windrex-relay`** | Stateless reverse-proxy relay | Bridges hosts behind NAT to iOS/remote clients over a single outbound TLS WebSocket with zero stored state | Prebuilt Linux tarballs on [GitHub Releases](https://github.com/windzu/wind-rex/releases) (`scripts/install-server.sh --with-relay`) or build from source |
 
 ## Interface Preview &amp; Architecture
 
