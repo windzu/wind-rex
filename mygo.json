@@ -2,7 +2,7 @@
   "name": "WindRex",
   "slug": "windrex",
   "identifier": "wiki.wind.windrex.desktop",
-  "version": "0.56.1",
+  "version": "0.57.0",
   "publisher": "WindRex",
   "copyright": "Copyright © 2026 WindRex",
   "out": "build",
@@ -22,5 +22,10 @@
   "i18n": {
     "dir": "locales",
     "source": "en"
+  },
+  "updates": {
+    "github": "windzu/wind-rex",
+    "publicKey": "77hRTxRyAfiQVy0+KZidLfK7dDye4KsAfW/wjPurUaI=",
+    "tagPrefix": "desktop-v"
   }
 }
