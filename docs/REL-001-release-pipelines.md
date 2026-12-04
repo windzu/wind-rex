@@ -3,12 +3,12 @@ name: REL-001
 description: "WindRex release pipelines for iOS TestFlight and macOS/Windows desktop packages, covering cloud-managed signing, entitlement verification, notarization, auto-updates and version alignment. Use when you change release workflows, mygo.json release metadata, or ios/scripts/upload."
 metadata:
   created: "2026-11-26"
-  updated: "2026-12-03"
+  updated: "2026-12-04"
 ---
 
 # REL-001: WindRex release pipelines
 
-Status: phase 1 built (#37). Version policy decided; Linux headless server (`server-v0.56.1`) published on GitHub Releases; desktop and iOS signing credentials onboarding are open.
+Status: phases 1–2 built (#37, #80). Linux headless server (`server-v0.56.1`) published; desktop Ed25519 auto-updater provisioned (`mygo.json` `0.57.0`); Apple/Windows signing credentials onboarding are open.
 
 This document defines WindRex's independent release pipelines for iOS TestFlight (issue #27) and macOS/Windows desktop builds (issue #29). It records the workflow triggers, entitlement checks, secret contracts, auto-updater setup and owner-approved release versioning decisions from `docs/irreversible.md`.
 
@@ -114,7 +114,7 @@ If the Apple Developer account holder chooses Xcode Cloud instead of GitHub Acti
 - `ios/scripts/verify-entitlements`: Standalone entitlement verifier using `codesign -d --entitlements :-` and `python3 -I` `plistlib` parsing for both `.app` bundles and `.ipa` archives.
 - `ios/scripts/upload`: Calls `scripts/verify-entitlements` on the signed archive `.app` and on exported `build/export/GoRex.ipa` before upload.
 - `.github/workflows/release-desktop.yml`: Dedicated desktop release workflow for `darwin/arm64` and `windows/amd64` with optional signing/notarization hooks, default `desktop-v` updater tag prefix, `SHA256SUMS` verification and direct GitHub Release publishing (with optional `draft` mode).
-- `mygo.json`: Declares WindRex desktop metadata (`name`, `slug`, `identifier`, `publisher`, `copyright`, `macos.dmgTitle`, `windows.displayName`) while keeping `version` at `0.56.1` until the first WindRex desktop release bump (`0.57.0` or higher) once the updater keypair is provisioned; `updates` stays omitted until `updates.publicKey` exists because `mygo` validates it on every run.
+- `mygo.json`: Declares WindRex desktop metadata (`name`, `slug`, `identifier`, `publisher`, `copyright`, `macos.dmgTitle`, `windows.displayName`), version `0.57.0`, and the `updates` block (`github: "windzu/wind-rex"`, Ed25519 `publicKey`, `tagPrefix: "desktop-v"`).
 
 ## Alternatives
 
@@ -162,7 +162,7 @@ Both irreversible release decisions from `docs/irreversible.md` are owner-approv
 
 1. Workflow hardening, entitlement verification script, desktop release pipeline and release documentation (#37).
 2. Owner approval and documentation of iOS `1.1` initial submission track and desktop `desktop-v` monotonic versioning policy, plus direct GitHub Release publishing with optional `draft` mode.
-3. Provision Apple, Windows and Ed25519 signing secrets, commit `updates` (`tagPrefix: "desktop-v"` and `publicKey`) and bump `mygo.json` (for example `0.57.0`), then run the first live TestFlight upload and first signed desktop release with in-place server upgrade verification.
+3. Provision the Ed25519 updater signing keypair (`MYGO_UPDATER_PRIVATE_KEY`), commit `updates` (`tagPrefix: "desktop-v"` and `publicKey`) and bump `mygo.json` to `0.57.0` for the first auto-updatable desktop release (`desktop-v0.57.0`), then onboard Apple Developer ID, Windows Authenticode, and TestFlight signing credentials.
 
 ## Open questions
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.57.0
+
+### Features
+
+* **network:** native Direct TLS listener and self-hosted stateless relay (`windrex-relay`), removing built-in Tailscale / tailcat dependencies
+* **network:** one-scan Relay Fleet (`#r=`) auto-discovery and automatic LAN direct upgrade for relayed hosts
+* **desktop:** domain/IP relay pairing selector in Settings › Server › Connect iPhone
+* **desktop:** Side Preview panel with remote Markdown embedded image loading
+* **desktop:** tab archive and restore workflow
+* **desktop:** automatic Antigravity session naming
+* **server:** standalone headless Linux server (`windrex-server`), systemd units, and checksum-verified `install-server.sh`
+* **desktop:** signed GitHub Releases auto-updater (`desktop-v*`) with in-place session server handoff
+
 ## 0.56.1
 
 ### Features
