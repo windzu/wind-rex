@@ -32,19 +32,124 @@ func resumeHintFor(shell string, s *savedNode) *resumeHint {
 		return nil
 	}
 	cont := continueCommand(s.Prog)
-	// Claude Code's own conversation, not the last one of the directory,
-	// which another pane there may have had.
+	// Prefer an explicit conversation UUID: Claude Code's recorded
+	// AgentSession, or an explicit UUID passed via --resume / --conversation /
+	// "codex resume <uuid>" in the saved arguments, so multiple panes in the
+	// same directory each resume their own conversation.
 	// The layout is a file: an id that is no UUID is not typed.
-	if cont == agentContinue["claude"] && rex.IsUUID(s.AgentSession) {
-		var exe string
-		if len(s.Args) > 0 {
-			exe = s.Args[0]
+	agent := rex.ShellName(s.Prog)
+	var exe string
+	if len(s.Args) > 0 {
+		exe = s.Args[0]
+	}
+	switch agent {
+	case "claude":
+		id := s.AgentSession
+		if !rex.IsUUID(id) {
+			id, _ = explicitResumeUUID(s.Args, "--resume")
 		}
-		if c, ok := rex.ClaudeResumeExe(shell, exe, s.AgentSession, s.AgentConfigDir); ok {
-			cont = c
+		if rex.IsUUID(id) {
+			if c, ok := rex.ClaudeResumeExe(shell, exe, id, s.AgentConfigDir); ok {
+				cont = c
+			}
+		}
+	case "agy":
+		if id, flag := explicitResumeUUID(s.Args, "--conversation", "--resume"); rex.IsUUID(id) {
+			if c, ok := resumeCommand(shell, "agy", []string{exeOrDefault(exe, "agy"), flag, id}); ok {
+				cont = c
+			}
+		}
+	case "codex":
+		if id, ok := explicitCodexResumeUUID(s.Args); ok {
+			if c, ok := resumeCommand(shell, "codex", []string{exeOrDefault(exe, "codex"), "resume", id}); ok {
+				cont = c
+			}
 		}
 	}
 	return &resumeHint{cmd: cmd, cont: cont}
+}
+
+func exeOrDefault(exe, fallback string) string {
+	if exe != "" {
+		return exe
+	}
+	return fallback
+}
+
+// explicitResumeUUID finds a validated UUID passed after any of flags (either
+// as "--flag <uuid>" or "--flag=<uuid>") in argv.
+func explicitResumeUUID(args []string, flags ...string) (id, flag string) {
+	for i := 1; i < len(args); i++ {
+		a := args[i]
+		for _, f := range flags {
+			if a == f && i+1 < len(args) && rex.IsUUID(args[i+1]) {
+				return args[i+1], f
+			}
+			if strings.HasPrefix(a, f+"=") {
+				v := strings.TrimPrefix(a, f+"=")
+				if rex.IsUUID(v) {
+					return v, f
+				}
+			}
+		}
+	}
+	return "", ""
+}
+
+// explicitCodexResumeUUID finds "codex resume <uuid>" in argv.
+func explicitCodexResumeUUID(args []string) (string, bool) {
+	for i := 1; i+1 < len(args); i++ {
+		if args[i] == "resume" && rex.IsUUID(args[i+1]) {
+			return args[i+1], true
+		}
+	}
+	return "", false
+}
+
+// cloneSavedResume copies only the fields resumeHintFor reads from a savedNode.
+func cloneSavedResume(s *savedNode) *savedNode {
+	if s == nil || s.Prog == "" {
+		return nil
+	}
+	return &savedNode{
+		Prog:           s.Prog,
+		Args:           append([]string(nil), s.Args...),
+		AgentSession:   s.AgentSession,
+		AgentConfigDir: s.AgentConfigDir,
+	}
+}
+
+// applySavedResume updates p's resume bar state from a layout node s and the
+// latest session info in (when hasInfo is true). Used for both local and
+// remote-host panes across startup and live reconnects.
+func applySavedResume(p *Pane, s *savedNode, in rex.SessionInfo, hasInfo bool) {
+	if p == nil {
+		return
+	}
+	if s == nil || s.Prog == "" {
+		p.resumeNode = nil
+		p.resumeDismissed = false
+		return
+	}
+	if hasInfo && !in.Idle {
+		p.resume = nil
+		p.resumeNode = nil
+		p.resumeDismissed = false
+		return
+	}
+	if p.resumeDismissed {
+		return
+	}
+	if hasInfo && in.Idle && in.Shell != "" {
+		if p.resume == nil {
+			p.resume = resumeHintFor(in.Shell, s)
+		}
+		p.resumeNode = nil
+		return
+	}
+	// Remote layout arrived before session info/shell was polled; hold the
+	// saved command so take() surfaces the resume strip on the first idle poll.
+	p.resumeNode = cloneSavedResume(s)
 }
 
 // agentContinue is the command that continues a coding agent's last
@@ -103,6 +208,8 @@ func (a *App) runResume(p *Pane, cmd string) {
 		return
 	}
 	p.resume = nil
+	p.resumeNode = nil
+	p.resumeDismissed = true
 	if c := a.clientOf(p.host); c != nil {
 		if err := c.Input(p.SID, []byte(cmd+"\r")); err != nil {
 			log.Printf("running %q again: %v", cmd, err)
@@ -133,6 +240,8 @@ func (a *App) resumeBar(c *ui.Context, k *colors, p *Pane) ui.Element {
 		}
 		if ui.Button(c.Key("close"), "×").Tooltip(locales.ResumeDismiss()).Clicked() {
 			p.resume = nil
+			p.resumeNode = nil
+			p.resumeDismissed = true
 			a.changed()
 		}
 	})

@@ -418,6 +418,7 @@ func (s *Server) serve() error {
 	}()
 	go s.watchIdle()
 	go s.portsLoop()
+	go s.snapshotLoop()
 	go func() {
 		<-s.quit
 		s.acceptMu.Lock()
@@ -440,6 +441,9 @@ func (s *Server) serve() error {
 				}
 				reason := s.stopReason
 				s.mu.Unlock()
+				// Flush dirty screen snapshots before recording the stop and
+				// ending sessions so restarts preserve the latest screen.
+				s.saveDirtySnapshots()
 				// The stop is recorded before the sessions end: a run that
 				// leaves no stop record is one that did not stop. No layout
 				// comes after it.

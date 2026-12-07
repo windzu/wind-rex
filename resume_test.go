@@ -346,3 +346,73 @@ func TestClaudeSessionRecorded(t *testing.T) {
 		t.Errorf("restored with %+v, want continue %q", h, want)
 	}
 }
+
+func TestExplicitAgentResumeUUID(t *testing.T) {
+	id := "83224b08-b9c3-4041-aa78-b72822b946d8"
+	for _, c := range []struct {
+		shell string
+		node  savedNode
+		want  string
+	}{
+		{"/bin/zsh", savedNode{Prog: "agy", Args: []string{"agy", "--resume", id}}, "agy --resume " + id},
+		{"/bin/zsh", savedNode{Prog: "agy", Args: []string{"agy", "--conversation=" + id}}, "agy --conversation " + id},
+		{"/bin/zsh", savedNode{Prog: "agy", Args: []string{"agy", "--resume", "not-a-uuid"}}, "agy --continue"},
+		{"/bin/zsh", savedNode{Prog: "codex", Args: []string{"codex", "resume", id}}, "codex resume " + id},
+		{"/bin/zsh", savedNode{Prog: "codex", Args: []string{"codex"}}, "codex resume --last"},
+		{"/bin/zsh", savedNode{Prog: "claude", Args: []string{"claude", "--resume", id}}, "claude --resume " + id},
+	} {
+		h := resumeHintFor(c.shell, &c.node)
+		if h == nil || h.cont != c.want {
+			t.Errorf("resumeHintFor(%q, %+v) = %+v, want cont %q", c.shell, c.node, h, c.want)
+		}
+	}
+}
+
+func TestRemotePaneResumeAcrossReboot(t *testing.T) {
+	id := "83224b08-b9c3-4041-aa78-b72822b946d8"
+	h := &hostConn{savedHost: savedHost{ID: "remote-1"}}
+	p := &Pane{SID: "sess-1", host: h}
+	tab := &Tab{Root: &Node{Pane: p}}
+	p.Tab = tab
+	a := &App{tabs: []*Tab{tab}}
+
+	saved := &savedNode{
+		Host: "remote-1",
+		SID:  "sess-1",
+		Prog: "agy",
+		Args: []string{"agy", "--resume", id},
+	}
+
+	// 1. Remote layout arrives before SessionInfo has Shell -> queued in resumeNode.
+	applySavedResume(p, saved, rex.SessionInfo{ID: "sess-1"}, false)
+	if p.resume != nil || p.resumeNode == nil {
+		t.Fatalf("expected deferred resumeNode before shell poll; got resume=%+v resumeNode=%+v", p.resume, p.resumeNode)
+	}
+
+	// 2. Host session poll reports idle shell -> resume strip appears with exact UUID.
+	a.take(h, map[string]rex.SessionInfo{
+		"sess-1": {ID: "sess-1", Shell: "/bin/zsh", Idle: true},
+	})
+	if p.resume == nil || p.resume.cont != "agy --resume "+id {
+		t.Fatalf("expected remote resume strip after idle poll, got %+v", p.resume)
+	}
+
+	// 3. Dismissing suppresses re-showing on subsequent reconciles while Prog stays stamped.
+	p.resume, p.resumeNode, p.resumeDismissed = nil, nil, true
+	applySavedResume(p, saved, rex.SessionInfo{ID: "sess-1", Shell: "/bin/zsh", Idle: true}, true)
+	if p.resume != nil {
+		t.Fatalf("dismissed resume strip re-appeared: %+v", p.resume)
+	}
+
+	// 4. Once a program runs, dismissed state resets; a later reboot can offer resume again.
+	a.take(h, map[string]rex.SessionInfo{
+		"sess-1": {ID: "sess-1", Shell: "/bin/zsh", Idle: false, Program: "agy"},
+	})
+	if p.resumeDismissed {
+		t.Fatal("expected resumeDismissed to reset when program runs")
+	}
+	applySavedResume(p, saved, rex.SessionInfo{ID: "sess-1", Shell: "/bin/zsh", Idle: true}, true)
+	if p.resume == nil || p.resume.cont != "agy --resume "+id {
+		t.Fatalf("expected resume strip after subsequent reboot, got %+v", p.resume)
+	}
+}

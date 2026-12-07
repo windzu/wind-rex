@@ -89,6 +89,7 @@ func (s *Server) ended(sid string) {
 	if !pruned {
 		return
 	}
+	s.removeSessionSnapshot(sid)
 	time.AfterFunc(refreshWait.get(), func() {
 		s.mu.Lock()
 		ss := s.sessions[sid]
@@ -259,6 +260,7 @@ func (s *Server) restoreLost(owners map[string]string, lost []layout.Node) {
 		})
 	}
 	s.placeOrphans()
+	s.pruneOrphanSnapshots()
 }
 
 // awaitRestore waits for the session sid when restoreLost is to start it,
