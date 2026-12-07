@@ -115,9 +115,14 @@ type Pane struct {
 	closed   bool
 	// resume is what the pane ran when the layout was saved, for a pane
 	// whose session the server lost: the strip that runs it again, gone
-	// once the user runs it or dismisses it.
-	resume   *resumeHint
-	startDir string
+	// once the user runs it or dismisses it. resumeNode holds saved program
+	// metadata for a remote pane until its shell/idle state arrives;
+	// resumeDismissed suppresses re-showing until a program runs or the
+	// saved Prog clears.
+	resume          *resumeHint
+	resumeNode      *savedNode
+	resumeDismissed bool
+	startDir        string
 	// teleport is the teleport of the pane under way, nil for none, and
 	// teleportErr the banner its last failure showed.
 	teleport    *teleportRun
@@ -2476,6 +2481,12 @@ func (a *App) reconcile(l savedLayout) bool {
 				p.Name, p.Tab = s.Name, t
 				if p.note != nil {
 					p.note.size, p.note.preview = clampNoteSize(s.NoteSize), s.NotePreview
+				} else if s.Host != "" && p.host != nil {
+					in, ok := p.host.listed(s.SID)
+					if !ok && p.info.Shell != "" {
+						in, ok = p.info, true
+					}
+					applySavedResume(p, s, in, ok)
 				}
 				n := p.Node
 				if n == nil {
@@ -2515,6 +2526,7 @@ func (a *App) reconcile(l savedLayout) bool {
 				}
 				p = &Pane{ID: a.id(), SID: s.SID, Name: s.Name, host: h, info: in, startDir: s.Dir}
 				a.attach(p, s.Cols, s.Rows)
+				applySavedResume(p, s, in, ok)
 			case isLive && !used[s.SID]:
 				used[s.SID] = true
 				p = &Pane{ID: a.id(), SID: s.SID, Name: s.Name, info: in, startDir: s.Dir}
@@ -2785,9 +2797,16 @@ func (a *App) take(h *hostConn, byID map[string]rex.SessionInfo) {
 				p.title = in.Title
 			}
 			// A strip naming what the pane ran has served its purpose once
-			// something runs there again.
-			if p.resume != nil && !in.Idle {
+			// something runs there again. For a remote pane whose layout
+			// carried a saved program before its shell was polled, show the
+			// strip once the restored session reports idle with its shell.
+			if !in.Idle {
 				p.resume = nil
+				p.resumeNode = nil
+				p.resumeDismissed = false
+			} else if p.resume == nil && !p.resumeDismissed && p.resumeNode != nil && in.Shell != "" {
+				p.resume = resumeHintFor(in.Shell, p.resumeNode)
+				p.resumeNode = nil
 			}
 			events = append(events, statusEvents(p, was.Statuses, in.Statuses)...)
 			// While another device holds the session's size, the pane's

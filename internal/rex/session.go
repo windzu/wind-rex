@@ -86,10 +86,16 @@ type session struct {
 	pendingCols   int
 	pendingRows   int
 	// status is what the program reported of itself; icon is its custom
-	// icon (OSC 7502); ran, that a look found a program in the foreground.
-	status programStatus
-	icon   programIcon
-	ran    bool
+	// icon (OSC 7502); ran, that a look found a program in the foreground;
+	// restored, that restorePane started this shell after a crash/reboot;
+	// userTyped, that a client sent user input since start; snapDirty,
+	// that new output has arrived since the last on-disk snapshot.
+	status    programStatus
+	icon      programIcon
+	ran       bool
+	restored  bool
+	userTyped bool
+	snapDirty bool
 	// reaped tells that the process ended, with code; exited, that what
 	// it printed was read too.
 	reaped bool
@@ -587,8 +593,9 @@ func newSession(id string, o CreateOptions, owner string, changed func(), sp spa
 	}
 	s := &session{
 		id: id, shell: name, command: len(o.Command) > 0, created: time.Now(), p: p, dir: dir, home: home,
-		runAs:   sp.user,
-		clients: map[*attached]struct{}{}, changed: changed,
+		runAs:    sp.user,
+		restored: o.restored,
+		clients:  map[*attached]struct{}{}, changed: changed,
 		cols: cols, rows: rows, done: make(chan struct{}),
 	}
 	s.graphics.home = home
@@ -881,6 +888,9 @@ func (s *session) emit(data []byte, graphics []graphicsSeq, n int) {
 	iconChanged := s.icon.updates != beforeIcon
 	s.output += uint64(n)
 	s.lastOutput = time.Now()
+	if !s.restored || s.userTyped {
+		s.snapDirty = true
+	}
 	s.sampler.ask()
 	for a := range s.clients {
 		a.send(data)
@@ -1025,6 +1035,9 @@ func (s *session) inputProgram(p []byte) error {
 		return nil
 	}
 	s.lastInput = time.Now()
+	if len(dropFocusReports(p)) > 0 {
+		s.userTyped = true
+	}
 	s.mu.Unlock()
 	s.write(p)
 	if s.typed != nil {
@@ -1066,6 +1079,7 @@ func (s *session) admit(a *attached, p []byte) []byte {
 		prev := s.authorityLocked()
 		if a != nil && len(dropFocusReports(typed)) > 0 {
 			s.typist = a
+			s.userTyped = true
 		}
 		if a != nil && s.answererLocked() != a {
 			p = typed
@@ -1871,7 +1885,9 @@ func (s *session) sample() {
 func (s *session) see(now SessionInfo) {
 	was := s.seen
 	s.seen = now
-	s.ran = s.ran || !now.Idle
+	if !s.restored || s.userTyped {
+		s.ran = s.ran || !now.Idle
+	}
 	// A program that went back to the shell is no longer working nor
 	// blocked. Only the change counts: a session whose process is the
 	// program is idle all along.

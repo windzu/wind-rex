@@ -12,6 +12,7 @@ ExecStart=/usr/local/bin/windrex-server -server
 ExecReload=/usr/local/bin/windrex-server server upgrade
 Restart=on-failure
 RestartSec=2
+KillMode=process
 NoNewPrivileges=true
 PrivateTmp=true
 

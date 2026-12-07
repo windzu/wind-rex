@@ -301,7 +301,13 @@ func (s *Server) restorePane(n *layout.Node, owner string) bool {
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		dir, _ = s.homeDir()
 	}
-	o := CreateOptions{Dir: dir, Cols: n.Cols, Rows: n.Rows}
+	o := CreateOptions{
+		Dir:      dir,
+		Cols:     n.Cols,
+		Rows:     n.Rows,
+		prelude:  s.restoredPrelude(n),
+		restored: true,
+	}
 	ss, err := newSession(n.SID, o, owner, s.sessionsChanged, s.spawner())
 	if err != nil {
 		log.Printf("rex: session %s of the layout is lost: %v", n.SID, err)

@@ -701,9 +701,12 @@ type CreateOptions struct {
 	Rows      int      `json:"rows,omitempty"`
 	// prelude is text the session's screen shows before the program's
 	// first output: a teleported pane's scrollback; id the session's id,
-	// a new one when "": a teleport's, its hop's.
-	prelude []byte
-	id      string
+	// a new one when "": a teleport's, its hop's. restored marks a session
+	// recreated by restorePane after a crash, stop, or reboot so shell
+	// startup commands do not erase saved resume metadata.
+	prelude  []byte
+	id       string
+	restored bool
 }
 
 // SessionInfo describes a session and what runs in it now.
