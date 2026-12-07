@@ -44,7 +44,7 @@ extension TerminalView {
             case .success(let url) where download.isCancelled:
                 try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
             case .success(let url):
-                preview(url)
+                preview(url, remotePath: path, host: host, block: block, session: sid)
             case .failure(let error):
                 guard !download.isCancelled, !(error is CancellationError) else { return }
                 let reason = (error as? RexError).map { FileLink.reason(code: $0.code, message: $0.message) } ?? error.localizedDescription
@@ -66,8 +66,10 @@ extension TerminalView {
     }
 
     /// Shows a downloaded file over the terminal; the keyboard goes while
-    /// it is up and comes back as it closes, if it was up.
-    private func preview(_ url: URL) {
+    /// it is up and comes back as it closes, if it was up. HTML and SVG
+    /// open in an isolated WKWebView that loads relative remote assets on
+    /// demand (docs/IOS-025-html-svg-preview.md); all other files use Quick Look.
+    private func preview(_ url: URL, remotePath: String, host: Host, block: String, session: String) {
         // With no view controller to show it, the file would stay.
         guard shown != nil else {
             try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
@@ -75,7 +77,21 @@ extension TerminalView {
         }
         let typing = typingBeforeLink
         resignFirstResponder()
-        present(OpenedFiles.Preview(url) { [weak self] in if typing { self?.becomeFirstResponder() } })
+        let restore: () -> Void = { [weak self] in if typing { self?.becomeFirstResponder() } }
+        if WebPreviewSupport.shouldUseWebPreview(for: url),
+           let nav = WebPreviewController.navigation(
+               fileURL: url,
+               remotePath: remotePath,
+               host: host,
+               block: block,
+               session: session,
+               maxRootBytes: OpenedFiles.maxBytes,
+               closed: restore
+           ) {
+            present(nav)
+            return
+        }
+        present(OpenedFiles.Preview(url, closed: restore))
     }
 }
 
