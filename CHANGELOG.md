@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.58.0
+
+### Features
+
+* **server:** persist bounded pre-reboot screen snapshots (`snapshots/<sid>.snap`) and replay normalized scrollback + restore divider across crashes and reboots ([#85](https://github.com/windzu/wind-rex/pull/85))
+* **server:** guard restored session resume metadata (`Prog`/`Args`/`AgentSession`) from shell-init noise until real user input arrives ([#85](https://github.com/windzu/wind-rex/pull/85))
+* **desktop:** show the Resume Bar (**Continue / Run**) for remote-host panes across startup and host reconnects, with exact UUID continuation for `claude`, `codex`, and `agy` ([#85](https://github.com/windzu/wind-rex/pull/85))
+* **ios:** interactive `WKWebView` preview for tapped remote `.html`, `.htm`, and `.svg` files with on-demand relative asset streaming via `windrex-preview://` ([#84](https://github.com/windzu/wind-rex/pull/84))
+* **packaging:** add `KillMode=process` to Linux systemd server unit templates for safe in-place `server upgrade` ([#85](https://github.com/windzu/wind-rex/pull/85))
+
 ## 0.57.0
 
 ### Features
