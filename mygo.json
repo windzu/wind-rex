@@ -2,7 +2,7 @@
   "name": "WindRex",
   "slug": "windrex",
   "identifier": "wiki.wind.windrex.desktop",
-  "version": "0.57.0",
+  "version": "0.58.0",
   "publisher": "WindRex",
   "copyright": "Copyright © 2026 WindRex",
   "out": "build",
