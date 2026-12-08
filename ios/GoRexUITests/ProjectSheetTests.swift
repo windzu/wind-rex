@@ -45,4 +45,42 @@ final class ProjectSheetTests: XCTestCase {
         // The choice shows on the row.
         XCTAssertTrue(app.staticTexts["Life"].waitForExistence(timeout: 10))
     }
+
+    /// Tapping + on a host opens the New Project sheet with a direct "New Tab
+    /// with No Project" action that dismisses the sheet and opens a loose tab.
+    @MainActor func testNewTabWithNoProject() throws {
+        let app = XCUIApplication()
+        addUIInterruptionMonitor(withDescription: "system alerts") { alert in
+            for b in ["Don't Allow", "Allow", "OK"] where alert.buttons[b].exists {
+                alert.buttons[b].tap()
+                return true
+            }
+            return false
+        }
+        app.launch()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let notifAlert = springboard.alerts.firstMatch
+        if notifAlert.waitForExistence(timeout: 5) {
+            for b in ["Don’t Allow", "Don't Allow", "Allow"] where notifAlert.buttons[b].exists {
+                notifAlert.buttons[b].tap()
+                break
+            }
+        }
+        let demo = app.buttons["Try Demo Mode"]
+        if demo.waitForExistence(timeout: 10) {
+            demo.tap()
+        }
+        let make = app.buttons["New Project"]
+        XCTAssertTrue(make.waitForExistence(timeout: 30))
+        make.tap()
+        let noProject = app.buttons["projectNoProject"]
+        XCTAssertTrue(noProject.waitForExistence(timeout: 10))
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "project-sheet-no-project"
+        shot.lifetime = .keepAlways
+        add(shot)
+        noProject.tap()
+        // The sheet closes and opens the new loose terminal.
+        XCTAssertTrue(app.buttons["projectNoProject"].waitForNonExistence(timeout: 10))
+    }
 }

@@ -314,6 +314,17 @@ func (a *App) finishSheet() {
 	a.createProject(s.host, dir, s.name)
 }
 
+// finishSheetNoProject closes the sheet and opens a tab with no project on
+// the sheet's chosen host.
+func (a *App) finishSheetNoProject() {
+	s := a.sheet
+	if !s.open || !pickable(s.host) {
+		return
+	}
+	a.sheet.open = false
+	a.newNoProjectTab(s.host)
+}
+
 // projectSheetView draws the sheet while it is open.
 func (a *App) projectSheetView(c *ui.Context, k *colors) {
 	s := &a.sheet
@@ -358,7 +369,11 @@ func (a *App) projectSheetView(c *ui.Context, k *colors) {
 			})
 		})
 		a.sheetChoice(c, k)
-		ui.Row(c).Shrink(0).Gap(8).Justify(ui.End).Margin(10, 0, 0, 0).Children(func() {
+		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Margin(10, 0, 0, 0).Children(func() {
+			if ui.Button(c, locales.CmdNewSession()).Disabled(!pickable(s.host)).Clicked() {
+				a.later(c, a.finishSheetNoProject)
+			}
+			ui.Spacer(c)
 			if ui.Button(c, locales.ProjectSheetCancel()).Clicked() {
 				s.open = false
 			}

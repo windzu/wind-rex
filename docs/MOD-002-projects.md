@@ -3,7 +3,7 @@ name: MOD-002
 description: "Projects are folders on each host, inside a space, and hosts own them. Use when you change spaces, projects or where layouts live."
 metadata:
   created: "2026-11-17"
-  updated: "2026-11-27"
+  updated: "2026-12-08"
 ---
 
 # MOD-002: Projects: folders on each host, inside a space
@@ -305,11 +305,12 @@ The `+` of the header of a host opens the folder sheet of v0.38.0 with the host 
 │ └──────────────────────────────────────────────────────────────────┘ │
 │  Name   [ work                    ]                                  │
 │  Project folder: /home/alice/work                                    │
-│                                       [ Cancel ]   [ Create ]        │
+│ [ New Tab with No Project ]           [ Cancel ]   [ Create ]        │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
 - Create makes the project in the current space and opens its first tab in the folder.
+- **New Tab with No Project** in the sheet footer (Desktop) and as a button section in `ProjectSheet` (Rex Go) lets the single `+` entry point open a loose terminal on the chosen host without creating a project. It closes the sheet and opens a tab in that host's `No Project` workspace at its home directory, creating the `No Project` workspace first if the host has none yet. (The web client keeps its folder-only sheet for now.)
 - New Project… in the palette and in the File menu shows a host picker first (this machine by default):
 
 ```

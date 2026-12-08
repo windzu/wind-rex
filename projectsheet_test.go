@@ -489,3 +489,185 @@ func TestProjectSheetCreateState(t *testing.T) {
 		t.Errorf("a folder gone: ready %v, texts %q", a.sheet.ready(), tt.Texts())
 	}
 }
+
+// TestNewNoProjectTabFromProjectLocal checks that newNoProjectTab(nil) always
+// opens a tab in this machine's No Project workspace at home—even while viewing
+// a local project, and even after the No Project workspace was closed—while
+// normal New Tab (newProjectTab) still opens in the current project.
+func TestNewNoProjectTabFromProjectLocal(t *testing.T) {
+	a, tt, _, _ := projectsApp(t)
+	dir := appTempDir(t, a)
+	space := ""
+	res := clientCommand(a, rex.LayoutCommand{Op: "project.create", Dir: dir, Name: "acme-api", SpaceName: &space})
+	if res.Code != "" {
+		t.Fatalf("project.create: %+v", res)
+	}
+	caughtUp(t, a, tt)
+	proj := a.st.byID(res.Space)
+	if proj == nil {
+		t.Fatalf("project %q missing", res.Space)
+	}
+	loose := a.st.noProjectOf(nil)
+	if loose == nil {
+		t.Fatal("initial No Project workspace missing")
+	}
+	a.showWorkspace(proj)
+	waitFor(t, tt, "project shown", func() bool { return a.ws == proj && len(a.tabs) == 1 && a.tabs[0].Focus != nil })
+
+	// Normal New Tab stays in the current project.
+	a.newProjectTab()
+	waitFor(t, tt, "second project tab", func() bool { return a.ws == proj && len(a.tabs) == 2 })
+
+	// New Tab with No Project switches to No Project at home without touching the project.
+	beforeLoose := loose.tabCount()
+	a.newNoProjectTab(nil)
+	waitFor(t, tt, "switched to local No Project", func() bool {
+		return a.ws == loose && len(a.tabs) == beforeLoose+1 && a.tab() != nil && a.tab().Focus != nil
+	})
+	if proj.tabCount() != 2 {
+		t.Fatalf("project tab count = %d, want 2", proj.tabCount())
+	}
+	if got := localDirOf(t, a, a.tab().Focus.SID); !sameDir(got, a.homeOf(nil)) {
+		t.Errorf("new No Project tab dir = %q, want home %q", got, a.homeOf(nil))
+	}
+
+	// Even when the No Project workspace does not exist yet (closed), calling
+	// newNoProjectTab while viewing a project creates it and opens a tab at home.
+	a.showWorkspace(proj)
+	waitFor(t, tt, "back on project", func() bool { return a.ws == proj })
+	if closeRes := clientCommand(a, rex.LayoutCommand{Op: "space.close", Space: loose.ID}); closeRes.Code != "" {
+		t.Fatalf("space.close: %+v", closeRes)
+	}
+	waitFor(t, tt, "No Project removed", func() bool { return a.st.noProjectOf(nil) == nil })
+
+	a.newNoProjectTab(nil)
+	waitFor(t, tt, "fresh local No Project created", func() bool {
+		np := a.st.noProjectOf(nil)
+		return np != nil && a.ws == np && len(a.tabs) == 1 && a.tab() != nil && a.tab().Focus != nil
+	})
+	if proj.tabCount() != 2 {
+		t.Fatalf("project tab count after recreated No Project = %d, want 2", proj.tabCount())
+	}
+	if got := localDirOf(t, a, a.tab().Focus.SID); !sameDir(got, a.homeOf(nil)) {
+		t.Errorf("recreated No Project tab dir = %q, want home %q", got, a.homeOf(nil))
+	}
+}
+
+// TestNewNoProjectTabFromProjectRemote checks that newNoProjectTab(h) on a
+// remote host always opens a tab in h's No Project workspace—both when h has
+// no No Project workspace yet and when it already has one—while viewing a
+// project on h.
+func TestNewNoProjectTabFromProjectRemote(t *testing.T) {
+	a, tt := newTestApp(t)
+	h, srv, _, _ := remotePaneOf(t, a, tt, t.TempDir())
+	remoteDir := t.TempDir()
+	space := ""
+	res, err := h.current().Command(rex.LayoutCommand{Op: "project.create", Dir: remoteDir, Name: "remote-api", SpaceName: &space})
+	if err != nil || res.Code != "" {
+		t.Fatalf("remote project.create: %+v, err=%v", res, err)
+	}
+	waitFor(t, tt, "remote project synced", func() bool { return a.st.byID(res.Space) != nil })
+	proj := a.st.byID(res.Space)
+	a.showWorkspace(proj)
+	waitFor(t, tt, "remote project shown", func() bool { return a.ws == proj && len(a.tabs) == 1 && a.tabs[0].Focus != nil })
+
+	// Close the remote host's No Project workspace so h only has remote-api.
+	if oldNP := a.st.noProjectOf(h); oldNP != nil {
+		if closeRes, err := h.current().Command(rex.LayoutCommand{Op: "space.close", Space: oldNP.ID}); err != nil || closeRes.Code != "" {
+			t.Fatalf("remote space.close: %+v, err=%v", closeRes, err)
+		}
+		waitFor(t, tt, "remote No Project removed", func() bool { return a.st.noProjectOf(h) == nil })
+	}
+
+	// First call while viewing remote-api creates a No Project workspace on h
+	// with no project color and opens a tab there.
+	a.newNoProjectTab(h)
+	waitFor(t, tt, "remote No Project created and shown", func() bool {
+		np := a.st.noProjectOf(h)
+		return np != nil && a.ws == np && len(a.tabs) == 1 && a.tab() != nil && a.tab().Focus != nil && a.tab().Focus.host == h
+	})
+	np := a.st.noProjectOf(h)
+	if np.Color != "" {
+		t.Errorf("remote No Project color = %q, want empty", np.Color)
+	}
+	if proj.tabCount() != 1 {
+		t.Fatalf("remote project tab count = %d, want 1", proj.tabCount())
+	}
+
+	// Second call while back on remote-api reuses the same No Project workspace.
+	a.showWorkspace(proj)
+	waitFor(t, tt, "back on remote project", func() bool { return a.ws == proj })
+	a.newNoProjectTab(h)
+	waitFor(t, tt, "second remote No Project tab", func() bool {
+		return a.ws == np && len(a.tabs) == 2 && a.tab() != nil && a.tab().Focus != nil && a.tab().Focus.host == h
+	})
+	if proj.tabCount() != 1 {
+		t.Fatalf("remote project tab count after second call = %d, want 1", proj.tabCount())
+	}
+	// Verify only one Dir=="" workspace exists on the remote server.
+	_ = srv
+	noProjCount := 0
+	for _, w := range a.st.hostWorkspaces(h) {
+		if w.Dir == "" {
+			noProjCount++
+		}
+	}
+	if noProjCount != 1 {
+		t.Errorf("remote host has %d No Project workspaces, want 1", noProjCount)
+	}
+}
+
+// TestProjectSheetNoProjectButton checks the unified New Project sheet entry:
+// clicking New Tab with No Project closes the sheet and opens a tab in the
+// selected host's No Project workspace (for both local and remote hosts).
+func TestProjectSheetNoProjectButton(t *testing.T) {
+	a, tt := newTestApp(t)
+	old := prefs
+	t.Cleanup(func() { prefs = old })
+	prefs = settings{TabPlacement: "left"}
+	h, _, _, _ := remotePaneOf(t, a, tt, t.TempDir())
+	space := ""
+	res := clientCommand(a, rex.LayoutCommand{Op: "project.create", Dir: appTempDir(t, a), Name: "acme-api", SpaceName: &space})
+	if res.Code != "" {
+		t.Fatalf("project.create: %+v", res)
+	}
+	caughtUp(t, a, tt)
+	proj := a.st.byID(res.Space)
+	a.showWorkspace(proj)
+	waitFor(t, tt, "project shown", func() bool { return a.ws == proj && len(a.tabs) == 1 })
+
+	// Open sheet on this machine, click "New Tab with No Project".
+	a.openNewProjectOn(nil)
+	sheetShows(t, a, tt, a.homeOf(nil))
+	localLoose := a.st.noProjectOf(nil)
+	beforeLocal := 0
+	if localLoose != nil {
+		beforeLocal = localLoose.tabCount()
+	}
+	click(t, tt, locales.CmdNewSession())
+	waitFor(t, tt, "sheet closed and local No Project shown", func() bool {
+		np := a.st.noProjectOf(nil)
+		return !a.sheet.open && np != nil && a.ws == np && len(a.tabs) == beforeLocal+1
+	})
+	if proj.tabCount() != 1 {
+		t.Fatalf("local project tab count = %d, want 1", proj.tabCount())
+	}
+
+	// Open sheet, switch host to remote "office-mac", click "New Tab with No Project".
+	a.showWorkspace(proj)
+	waitFor(t, tt, "back on project", func() bool { return a.ws == proj })
+	a.openNewProject()
+	sheetShows(t, a, tt, a.homeOf(nil))
+	click(t, tt, "office-mac")
+	sheetShows(t, a, tt, a.homeOf(h))
+	remoteLoose := a.st.noProjectOf(h)
+	beforeRemote := 0
+	if remoteLoose != nil {
+		beforeRemote = remoteLoose.tabCount()
+	}
+	click(t, tt, locales.CmdNewSession())
+	waitFor(t, tt, "sheet closed and remote No Project shown", func() bool {
+		np := a.st.noProjectOf(h)
+		return !a.sheet.open && np != nil && a.ws == np && len(a.tabs) == beforeRemote+1 && a.tab() != nil && a.tab().Focus != nil && a.tab().Focus.host == h
+	})
+}
