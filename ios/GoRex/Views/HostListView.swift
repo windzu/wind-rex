@@ -151,7 +151,9 @@ struct HostListView: View {
         .onChange(of: carried, initial: true) { _, c in book.settle(carried: c) }
         .onChange(of: renameKey, initial: true) { _, _ in sendRenames() }
         .sheet(item: $newProject) { host in
-            ProjectSheet(host: host, spaces: spaces, space: current) { dir, name, space in createProject(on: host, dir: dir, name: name, space: space) }
+            ProjectSheet(host: host, spaces: spaces, space: current, noProject: { newLooseTab(on: host) }) { dir, name, space in
+                createProject(on: host, dir: dir, name: name, space: space)
+            }
                 .navigationTransition(.zoom(sourceID: ZoomSource.newProject(host.id), in: zoom))
         }
         // A sheet on a Mac loses the injected objects; the space book
@@ -730,6 +732,19 @@ struct HostListView: View {
                 }
             } catch {
                 failure = (String(localized: "Can't Make the Project"), error.localizedDescription)
+            }
+        }
+    }
+
+    /// Opens a tab with no project on a host, and goes to it.
+    private func newLooseTab(on host: Host) {
+        Task {
+            do {
+                if let (s, b) = try await host.newLooseTab() {
+                    go(TerminalTarget(host: host.id, session: s, block: b, title: ""))
+                }
+            } catch {
+                failure = (String(localized: "Can't Open a New Tab"), error.localizedDescription)
             }
         }
     }

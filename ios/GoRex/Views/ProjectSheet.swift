@@ -10,6 +10,8 @@ struct ProjectSheet: View {
     let spaces: [String]
     /// The folder, the name and the space chosen.
     let done: (String, String, String) -> Void
+    /// Opens a tab with no project on the host instead of creating one.
+    let noProject: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var dir: String?
     @State private var name = ""
@@ -17,9 +19,12 @@ struct ProjectSheet: View {
     @State private var named = false
     @State private var space: String
 
-    init(host: Host, spaces: [String], space: String, done: @escaping (String, String, String) -> Void) {
+    init(host: Host, spaces: [String], space: String,
+         noProject: (() -> Void)? = nil,
+         done: @escaping (String, String, String) -> Void) {
         self.host = host
         self.spaces = spaces
+        self.noProject = noProject
         self.done = done
         _space = State(initialValue: space)
     }
@@ -57,6 +62,17 @@ struct ProjectSheet: View {
                     }
                     // The list's own Space button is under the sheet.
                     .accessibilityIdentifier("projectSpace")
+                }
+                if let noProject {
+                    Section {
+                        Button {
+                            dismiss()
+                            noProject()
+                        } label: {
+                            Label("New Tab with No Project", systemImage: "terminal")
+                        }
+                        .accessibilityIdentifier("projectNoProject")
+                    }
                 }
             }
             .navigationTitle("New Project on \(host.config.name)")

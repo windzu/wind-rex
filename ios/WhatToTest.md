@@ -10,6 +10,7 @@ bullet that reads like a commit subject is one testers cannot read, and the
 `web` job of `.github/workflows/ci.yml` fails it.
 
 ## en-US
+- Tap + next to any host to open a New Tab with No Project directly from the New Project sheet, without picking a folder first.
 - Tap an HTML or SVG file path in the terminal to preview interactive charts and relative remote images directly, with Reload, Share, and Quick Look options.
 - Host connection and session internals are now organized into smaller modules with no visible UI or behavior change.
 - Relay hosts now automatically connect directly over your local Wi-Fi or office LAN for instant terminal response, and fall back to your relay when you leave.
@@ -155,6 +156,7 @@ bullet that reads like a commit subject is one testers cannot read, and the
 - With Developer Mode on, the floating connection bar at the top no longer covers the first row of the computer list.
 
 ## zh-Hans
+- 点按任意主机旁的 + 打开新建项目表单时，现可直接点「新建无项目的标签页」打开终端，无需先选文件夹建项目。
 - 点击终端里的 HTML 或 SVG 文件路径现可直接交互式预览（支持执行脚本、加载同目录远程图片/样式及相对跳转），并提供重新加载、分享与切换快速查看。
 - 优化主机连接与会话模块的内部代码结构，界面与使用体验保持不变。
 - 通过中继添加的电脑在同一 Wi-Fi 或办公局域网内现会自动升级为本地直连以大幅降低延迟，离开局域网时自动无缝回落中继。

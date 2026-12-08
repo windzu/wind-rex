@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -237,11 +238,71 @@ func (a *App) renameHostAlias(h *hostConn) {
 
 // newNoProjectTab opens a tab with no project on host h, at its home.
 func (a *App) newNoProjectTab(h *hostConn) {
-	dir := ""
-	if h == nil {
-		dir = a.homeOf(nil)
+	if a.offline(h) {
+		return
 	}
-	a.newTabOn(h, dir)
+	dir := a.homeOf(h)
+	if h != nil && h.lay != nil && h.lay.old {
+		a.createNoProjectTab(h, nil, "", dir)
+		return
+	}
+	var w *Workspace
+	if a.st != nil {
+		w = a.st.noProjectOf(h)
+	}
+	if w != nil {
+		a.createNoProjectTab(h, w, w.ID, dir)
+		return
+	}
+	if h == nil && a.st != nil {
+		w = a.st.addWorkspace()
+		a.st.queue()
+		a.createNoProjectTab(nil, w, w.ID, dir)
+		return
+	}
+	a.askOn(h, rex.LayoutCommand{Op: "space.create", Name: layout.NoProjectName, Color: "default"}, func(res rex.LayoutCommand) {
+		if res.Code != "" || res.Space == "" {
+			return
+		}
+		var np *Workspace
+		if a.st != nil {
+			np = a.st.byID(res.Space)
+			if np == nil {
+				np = a.st.noProjectOf(h)
+			}
+		}
+		a.createNoProjectTab(h, np, res.Space, dir)
+	})
+}
+
+// createNoProjectTab asks host h to open a tab in its No Project workspace
+// (spaceID) at dir, switches the window to that workspace, and focuses the tab.
+func (a *App) createNoProjectTab(h *hostConn, w *Workspace, spaceID, dir string) {
+	c := rex.LayoutCommand{Op: "tab.create", Space: spaceID, Dir: dir, Focus: true}
+	a.askOn(h, c, func(res rex.LayoutCommand) {
+		if res.Code == rex.FolderMissing {
+			log.Printf("no new tab: %s", res.Error)
+			a.folderMissing(dir)
+		}
+		if res.Code != "" {
+			return
+		}
+		if w == nil && a.st != nil {
+			if spaceID != "" {
+				w = a.st.byID(spaceID)
+			}
+			if w == nil {
+				w = a.st.workspaceOfTab(h, res.Tab)
+			}
+		}
+		if w != nil && w != a.ws && a.st != nil && slices.Contains(a.st.workspaces, w) {
+			a.showWorkspace(w)
+		}
+		if t := a.tabByUID(res.Tab); t != nil && a.ws == w {
+			a.active = slices.Index(a.tabs, t)
+			a.focusReq = t.Focus
+		}
+	})
 }
 
 // projectRow draws a project header and its open tabs. The grouped layout
@@ -304,7 +365,11 @@ func (a *App) projectRow(c *ui.Context, k *colors, w *Workspace, reserve float32
 		case compact:
 			toggled = compactProjectFolder(c, ck, name, open && n > 0, n > 0)
 		default:
-			leadRoom(c, reserve, projectRowH()).Children(func() { projectFolderTile(c, ck, w.Color) })
+			color := w.Color
+			if w.Dir == "" {
+				color = ""
+			}
+			leadRoom(c, reserve, projectRowH()).Children(func() { projectFolderTile(c, ck, color) })
 		}
 		renaming := shown && a.wsRenaming && w.Dir != ""
 		switch {
