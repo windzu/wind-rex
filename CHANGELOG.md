@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.58.1
+
+### Features
+
+* **desktop:** replace in-window Side Preview with external file opening to eliminate terminal pane resize/redraw churn on high-latency hosts, with automatic relative asset bundling for remote `.md` and `.html` files and a **Settings › Terminal › Open code & docs with** preference (`System Default`, VS Code, Cursor, Zed, or custom app, with `:line` jump) ([#88](https://github.com/windzu/wind-rex/pull/88))
+* **projects:** add direct **New Tab with No Project** entry inside the New Project sheet on Desktop and iOS, and fix Desktop `No Project` tab creation while viewing a project on local or remote hosts ([#87](https://github.com/windzu/wind-rex/pull/87))
+
 ## 0.58.0
 
 ### Features
