@@ -20,42 +20,41 @@ const (
 	// linkDestBrowser opens HTTP(S) web pages, online docs, image URLs, and
 	// schemeless web links in the system default browser.
 	linkDestBrowser
-	// linkDestExternal hands off files (PDFs, folders, unsupported binaries,
-	// or Option+Cmd bypass) and non-HTTP schemes to the system default app.
+	// linkDestExternal opens files (local directly, remote after downloading
+	// to Downloads with optional asset bundling) and non-HTTP schemes in an
+	// external application.
 	linkDestExternal
-	// linkDestPreview opens lightweight images, Markdown, and text/code/log
-	// files inside WindRex's Side Preview panel.
-	linkDestPreview
 )
 
 // linkPlan is the resolved routing decision for a single terminal link click.
 type linkPlan struct {
-	dest        linkDest
-	previewKind previewKind
-	url         string
-	rawPath     string
-	line        int
-	remote      bool
-	isFileURL   bool
+	dest         linkDest
+	url          string
+	rawPath      string
+	line         int
+	remote       bool
+	isFileURL    bool
+	forceDefault bool
 }
 
-var imagePreviewExts = map[string]bool{
-	".png":  true,
-	".jpg":  true,
-	".jpeg": true,
-	".gif":  true,
-	".webp": true,
-	".bmp":  true,
-	".svg":  true,
-}
-
-var markdownPreviewExts = map[string]bool{
+var markdownExts = map[string]bool{
 	".md":       true,
 	".markdown": true,
 	".mdx":      true,
 }
 
-var textPreviewExts = map[string]bool{
+var htmlExts = map[string]bool{
+	".html": true,
+	".htm":  true,
+}
+
+// codeDocExts are Markdown, code, config, and plain-text extensions routed to
+// the configured FileOpener (e.g. VS Code / Cursor / Zed) when set. HTML stays
+// out of this set so rendered web pages open in the system default browser.
+var codeDocExts = map[string]bool{
+	".md":           true,
+	".markdown":     true,
+	".mdx":          true,
 	".txt":          true,
 	".log":          true,
 	".json":         true,
@@ -98,8 +97,6 @@ var textPreviewExts = map[string]bool{
 	".sql":          true,
 	".css":          true,
 	".scss":         true,
-	".html":         true,
-	".htm":          true,
 	".diff":         true,
 	".patch":        true,
 	".dockerfile":   true,
@@ -108,7 +105,7 @@ var textPreviewExts = map[string]bool{
 	".editorconfig": true,
 }
 
-var textPreviewNames = map[string]bool{
+var codeDocNames = map[string]bool{
 	"makefile":   true,
 	"dockerfile": true,
 	"readme":     true,
@@ -116,43 +113,52 @@ var textPreviewNames = map[string]bool{
 	"changelog":  true,
 }
 
-// previewKindForPath reports whether path's extension or basename maps to a
-// Side Preview renderer. PDFs, directories, and unsupported binaries return
-// previewNone so they open in the system default application.
-func previewKindForPath(path string) previewKind {
-	if path == "" || strings.HasSuffix(path, "/") || strings.HasSuffix(path, `\`) {
-		return previewNone
+func isMarkdownPath(p string) bool {
+	return markdownExts[strings.ToLower(filepath.Ext(p))]
+}
+
+func isHTMLPath(p string) bool {
+	return htmlExts[strings.ToLower(filepath.Ext(p))]
+}
+
+// needsAssetBundle reports whether a remote file at p may reference relative
+// local assets (images, stylesheets, scripts) that should be bundled alongside
+// the downloaded document so external viewers render them intact.
+func needsAssetBundle(p string) bool {
+	return isMarkdownPath(p) || isHTMLPath(p)
+}
+
+// isCodeOrDocPath reports whether p should open in the user's configured
+// FileOpener (code, Markdown, config, or plain text). Images, HTML, PDFs,
+// folders, and binaries return false and always use the system default app.
+func isCodeOrDocPath(p string) bool {
+	if p == "" || strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`) {
+		return false
 	}
-	ext := strings.ToLower(filepath.Ext(path))
-	switch {
-	case imagePreviewExts[ext]:
-		return previewImage
-	case markdownPreviewExts[ext]:
-		return previewMarkdown
-	case textPreviewExts[ext]:
-		return previewText
-	case ext == "":
-		base := strings.ToLower(filepath.Base(strings.ReplaceAll(path, `\`, "/")))
-		if textPreviewNames[base] {
-			return previewText
-		}
+	ext := strings.ToLower(filepath.Ext(p))
+	if codeDocExts[ext] {
+		return true
 	}
-	return previewNone
+	if ext == "" {
+		base := strings.ToLower(filepath.Base(strings.ReplaceAll(p, `\`, "/")))
+		return codeDocNames[base]
+	}
+	return false
 }
 
 // isUnsafeLocalPath reports whether path uses a Windows device, pipe, or
 // redirector prefix that must never reach os.Stat or os.Open.
-func isUnsafeLocalPath(path string) bool {
-	if path == "" {
+func isUnsafeLocalPath(p string) bool {
+	if p == "" {
 		return false
 	}
-	norm := strings.ReplaceAll(path, "/", `\`)
+	norm := strings.ReplaceAll(p, "/", `\`)
 	for _, prefix := range []string{`\\.\`, `\\?\`, `\??\`, `\\;`} {
 		if strings.HasPrefix(norm, prefix) {
 			return true
 		}
 	}
-	if _, ok := rex.VolumePath(path); !ok {
+	if _, ok := rex.VolumePath(p); !ok {
 		return true
 	}
 	return false
@@ -160,39 +166,39 @@ func isUnsafeLocalPath(path string) bool {
 
 // splitPathLine strips an optional :line or :line:col suffix from path and
 // returns the cleaned path and 1-based line number (0 when absent).
-func splitPathLine(path string) (string, int) {
-	if m := linkLine.FindStringSubmatch(path); m != nil {
+func splitPathLine(p string) (string, int) {
+	if m := linkLine.FindStringSubmatch(p); m != nil {
 		line, _ := strconv.Atoi(strings.TrimPrefix(m[2], ":"))
 		return m[1], line
 	}
-	return path, 0
+	return p, 0
 }
 
 // parseFileLink parses either a plain file path (with optional :line:col) or
 // an OSC 8 file:// URI into a path, optional line number, and whether it came
 // from a file:// URL.
-func parseFileLink(link string) (path string, line int, isFileURL bool, ok bool) {
+func parseFileLink(link string) (p string, line int, isFileURL bool, ok bool) {
 	if u, err := url.Parse(link); err == nil && strings.EqualFold(u.Scheme, "file") {
-		p := u.Path
-		if len(p) > 2 && p[0] == '/' && p[2] == ':' {
-			p = p[1:]
+		fp := u.Path
+		if len(fp) > 2 && fp[0] == '/' && fp[2] == ':' {
+			fp = fp[1:]
 		}
-		if p == "" {
+		if fp == "" {
 			return "", 0, true, false
 		}
-		p, line = splitPathLine(p)
-		return p, line, true, p != ""
+		fp, line = splitPathLine(fp)
+		return fp, line, true, fp != ""
 	}
 	if strings.Contains(link, "://") {
 		return "", 0, false, false
 	}
-	p, line := splitPathLine(link)
-	return p, line, false, p != ""
+	fp, line := splitPathLine(link)
+	return fp, line, false, fp != ""
 }
 
 // classifyLink decides where a clicked terminal link should go according to
 // the DSK-011 rule matrix.
-func classifyLink(p *Pane, link string, forceExternal bool) linkPlan {
+func classifyLink(p *Pane, link string, forceDefault bool) linkPlan {
 	link = strings.TrimSpace(link)
 	if link == "" {
 		return linkPlan{}
@@ -212,10 +218,17 @@ func classifyLink(p *Pane, link string, forceExternal bool) linkPlan {
 				if !ok {
 					return linkPlan{}
 				}
-				return classifyFilePlan(raw, line, remote, true, forceExternal)
+				return linkPlan{
+					dest:         linkDestExternal,
+					rawPath:      raw,
+					line:         line,
+					remote:       remote,
+					isFileURL:    true,
+					forceDefault: forceDefault,
+				}
 			default:
 				if strings.Contains(link, "://") || scheme == "mailto" {
-					return linkPlan{dest: linkDestExternal, url: link, remote: remote}
+					return linkPlan{dest: linkDestExternal, url: link, remote: remote, forceDefault: true}
 				}
 			}
 		}
@@ -237,29 +250,20 @@ func classifyLink(p *Pane, link string, forceExternal bool) linkPlan {
 	if !ok {
 		return linkPlan{}
 	}
-	return classifyFilePlan(raw, line, remote, isFileURL, forceExternal)
-}
-
-func classifyFilePlan(raw string, line int, remote, isFileURL, forceExternal bool) linkPlan {
-	kind := previewKindForPath(raw)
-	dest := linkDestExternal
-	if kind != previewNone && !forceExternal {
-		dest = linkDestPreview
-	}
 	return linkPlan{
-		dest:        dest,
-		previewKind: kind,
-		rawPath:     raw,
-		line:        line,
-		remote:      remote,
-		isFileURL:   isFileURL,
+		dest:         linkDestExternal,
+		rawPath:      raw,
+		line:         line,
+		remote:       remote,
+		isFileURL:    isFileURL,
+		forceDefault: forceDefault,
 	}
 }
 
-func pathBaseAny(path string) string {
-	trimmed := strings.TrimRight(path, `/\`)
+func pathBaseAny(p string) string {
+	trimmed := strings.TrimRight(p, `/\`)
 	if trimmed == "" {
-		return path
+		return p
 	}
 	return trimmed[strings.LastIndexAny(trimmed, `/\`)+1:]
 }
@@ -273,7 +277,7 @@ const (
 	mdDestFile
 )
 
-// parseMarkdownAssetDest classifies a Markdown link or image destination.
+// parseMarkdownAssetDest classifies a Markdown or HTML asset destination.
 // For mdDestFile, clean has any #fragment or ?query stripped and percent-
 // encoded path segments unescaped.
 func parseMarkdownAssetDest(dest string) (mdDestKind, string) {
@@ -299,44 +303,6 @@ func parseMarkdownAssetDest(dest string) (mdDestKind, string) {
 		p = unescaped
 	}
 	return mdDestFile, p
-}
-
-func (a *App) openPreviewMarkdownLink(pv *linkPreview, dest string) {
-	kind, clean := parseMarkdownAssetDest(dest)
-	switch kind {
-	case mdDestExternal:
-		a.openExternal(clean)
-		return
-	case mdDestIgnore, mdDestUnsupported:
-		return
-	}
-	if pv == nil || clean == "" {
-		return
-	}
-	if pv.isRemote() {
-		if pv.originPane == nil || pv.originPane.host == nil {
-			return
-		}
-		target := resolveRemoteRelative(pv.displayPath, clean)
-		raw, line, isFileURL, ok := parseFileLink(target)
-		if !ok {
-			return
-		}
-		a.openRemoteFileLink(pv.originPane, classifyFilePlan(raw, line, true, isFileURL, false))
-		return
-	}
-	if pv.localPath == "" {
-		return
-	}
-	target := clean
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(pv.localPath), filepath.FromSlash(clean))
-	}
-	raw, line, isFileURL, ok := parseFileLink(target)
-	if !ok {
-		return
-	}
-	a.openLocalFileLink(pv.originPane, classifyFilePlan(raw, line, false, isFileURL, false))
 }
 
 func isWindowsRemotePath(p string) bool {
@@ -368,14 +334,14 @@ func cleanWindowsRemotePath(baseDir, rel string) string {
 	return prefix + strings.ReplaceAll(cleaned, "/", `\`)
 }
 
-// resolveRemoteRelative resolves a relative Markdown link or image dest
+// resolveRemoteRelative resolves a relative Markdown or HTML asset dest
 // against the remote directory of displayPath without ever leaking a local
 // Downloads path.
 func resolveRemoteRelative(displayPath, dest string) string {
 	if dest == "" {
 		return ""
 	}
-	// Preserve absolute or home-relative remote links as-is.
+	// Preserve absolute or home-relative remote paths as-is.
 	if strings.ContainsRune(`~/\`, rune(dest[0])) || (len(dest) > 1 && dest[1] == ':') {
 		return dest
 	}

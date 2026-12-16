@@ -95,6 +95,11 @@ type settings struct {
 	// order; IconPackPriority is "pack" (default) or "osc".
 	IconPacks        []string `json:"iconPacks,omitempty"`
 	IconPackPriority string   `json:"iconPackPriority,omitempty"`
+
+	// FileOpener is the external app used for clicked Markdown, code, and
+	// text files (docs/DSK-011-link-open-preview.md): "" for the system
+	// default, "vscode", "cursor", "zed", or a custom app name/path.
+	FileOpener string `json:"fileOpener,omitempty"`
 }
 
 // defaultMinContrast is the minimum contrast when neither the user nor

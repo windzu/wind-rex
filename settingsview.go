@@ -41,6 +41,10 @@ var settingsUI struct {
 	apiInfo   rexapi.GatewayInfo
 	apiErr    string
 	apiLoaded bool
+	// fileOpenerCustom shows the custom app input even while empty;
+	// fileOpenerDraft tracks the editable text field value.
+	fileOpenerCustom bool
+	fileOpenerDraft  string
 }
 
 // Run is set here: the window's view lists the commands, which list this one.
@@ -99,6 +103,11 @@ func (a *App) openSettings() {
 		return
 	}
 	settingsUI.section, settingsUI.themeQuery = "appearance", ""
+	settingsUI.fileOpenerCustom = isCustomFileOpener(prefs.FileOpener)
+	settingsUI.fileOpenerDraft = ""
+	if settingsUI.fileOpenerCustom {
+		settingsUI.fileOpenerDraft = prefs.FileOpener
+	}
 	resetIconPacksUI()
 	settingsUI.themes = map[string]*terminal.Theme{}
 	settingsUI.fonts, settingsUI.fontOptions, settingsUI.langTags = nil, nil, nil
@@ -672,6 +681,7 @@ func (a *App) terminalSettings(c *ui.Context, k *colors) {
 			})
 		})
 	})
+	settingsGroup(c, k, "", "", "", func() { a.fileOpenerSettings(c, k) })
 }
 
 // cursorSettings is the Terminal page's group of the cursor and the
@@ -743,6 +753,70 @@ func (a *App) contrastSettings(c *ui.Context, k *colors) {
 
 // cursorNames are the cursor styles' names, in the order of terminal's.
 var cursorNames = []string{"block", "bar", "underline"}
+
+var fileOpenerPresets = []string{"", "vscode", "cursor", "zed"}
+
+func isCustomFileOpener(v string) bool {
+	v = strings.TrimSpace(v)
+	return v != "" && !slices.Contains(fileOpenerPresets, strings.ToLower(v))
+}
+
+// fileOpenerSettings configures the external application used to open clicked
+// Markdown, code, and text files (docs/DSK-011-link-open-preview.md).
+func (a *App) fileOpenerSettings(c *ui.Context, k *colors) {
+	options := []string{
+		locales.SettingsFileOpenerSystem(),
+		"Visual Studio Code",
+		"Cursor",
+		"Zed",
+		locales.SettingsFileOpenerCustom(),
+	}
+	cur := strings.TrimSpace(prefs.FileOpener)
+	custom := settingsUI.fileOpenerCustom || isCustomFileOpener(cur)
+	selected := options[0]
+	switch {
+	case custom:
+		selected = options[4]
+	case strings.EqualFold(cur, "vscode"):
+		selected = options[1]
+	case strings.EqualFold(cur, "cursor"):
+		selected = options[2]
+	case strings.EqualFold(cur, "zed"):
+		selected = options[3]
+	}
+	settingRow(c, k, locales.SettingsFileOpener(), locales.SettingsFileOpenerHint(), func() {
+		if ui.Select(c, &selected, options).Label(locales.SettingsFileOpener()).Width(220).Changed() {
+			idx := slices.Index(options, selected)
+			switch idx {
+			case 0, 1, 2, 3:
+				settingsUI.fileOpenerCustom = false
+				settingsUI.fileOpenerDraft = ""
+				val := fileOpenerPresets[idx]
+				a.setPref(func(s *settings) { s.FileOpener = val })
+			case 4:
+				settingsUI.fileOpenerCustom = true
+				if isCustomFileOpener(prefs.FileOpener) {
+					settingsUI.fileOpenerDraft = prefs.FileOpener
+				}
+			}
+		}
+	})
+	if custom {
+		if isCustomFileOpener(cur) && settingsUI.fileOpenerDraft == "" && !settingsUI.fileOpenerCustom {
+			settingsUI.fileOpenerDraft = cur
+		}
+		settingRow(c, k, locales.SettingsFileOpenerCustomLabel(), "", func() {
+			in := textField(c.Key("file-opener-custom"), k, &settingsUI.fileOpenerDraft, fieldRegular).
+				Width(220).
+				Label(locales.SettingsFileOpenerCustomLabel()).
+				Placeholder(locales.SettingsFileOpenerCustomPlaceholder())
+			if in.Changed() || in.Submitted() {
+				val := strings.TrimSpace(settingsUI.fileOpenerDraft)
+				a.setPref(func(s *settings) { s.FileOpener = val })
+			}
+		})
+	}
+}
 
 // fontPreview shows text in the terminal's font, on the theme's colors.
 func (a *App) fontPreview(c *ui.Context, k *colors) {
