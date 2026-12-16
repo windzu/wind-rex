@@ -204,11 +204,8 @@ func (a *App) titleButtons(c *ui.Context, k *colors, more func()) {
 }
 
 // panes lays out the active tab's panes, left and right of them the room
-// given, with the Side Preview panel beside them when open.
+// given.
 func (a *App) panes(c *ui.Context, k *colors, left, right float32) {
-	if a.preview != nil && a.preview.originPane != nil && a.preview.originPane.closed {
-		a.preview = nil
-	}
 	area := ui.Row(c).Grow(1).MinHeight(0).MinWidth(0).Padding(0, right, gap, left).Gap(gap).AlignItems(ui.Stretch)
 	area.Children(func() {
 		col := ui.Column(c).Grow(1).MinHeight(0).MinWidth(0).ClipX()
@@ -232,9 +229,6 @@ func (a *App) panes(c *ui.Context, k *colors, left, right float32) {
 			col.Children(func() {
 				a.emptyNoTab(c, k)
 			})
-		}
-		if a.preview != nil {
-			a.linkPreviewPanel(c, k)
 		}
 	})
 }

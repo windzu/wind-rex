@@ -328,19 +328,19 @@ var downloadsDir = func() (string, error) {
 
 // download takes the file at link, a path printed in p, a pane of a host
 // that transfers files, or a file:// hyperlink, into the Downloads folder
-// here, quarantined as a browser's download, then opens it according to
-// DSK-011 (Side Preview for previewable files, system default app otherwise).
+// here, quarantined as a browser's download, then opens it externally
+// (docs/DSK-011-link-open-preview.md).
 func (a *App) download(p *Pane, link string) bool {
 	plan := classifyLink(p, link, a.mods&ui.Alt != 0)
-	if !plan.remote || (plan.dest != linkDestPreview && plan.dest != linkDestExternal) || plan.rawPath == "" {
+	if !plan.remote || plan.dest != linkDestExternal || plan.rawPath == "" {
 		return false
 	}
 	return a.downloadWith(p, plan)
 }
 
 // downloadWith downloads plan.rawPath from p's remote host into Downloads,
-// quarantines it, and either populates Side Preview (when plan.dest is
-// linkDestPreview) or opens it in the system default app.
+// bundles any relative assets for Markdown/HTML documents, quarantines the
+// files, and opens the result in the configured external app or system default.
 func (a *App) downloadWith(p *Pane, plan linkPlan) bool {
 	if plan.rawPath == "" || !transfersFiles(p) {
 		return false
@@ -359,16 +359,9 @@ func (a *App) downloadWith(p *Pane, plan linkPlan) bool {
 	name := pathBaseAny(path)
 	x := &fileTransfer{name: name, from: path}
 	ts.list = append(ts.list, x)
-	var pv *linkPreview
-	if plan.dest == linkDestPreview {
-		pv = a.openRemotePreview(p, p.host.label(), name, path, plan.previewKind, plan.line, x)
-	}
 	dir, err := downloadsDir()
 	if err != nil {
 		x.err = err.Error()
-		if pv != nil && a.preview == pv {
-			pv.state, pv.title, pv.detail, pv.transfer = previewError, locales.PreviewRemoteFailedTitle(), x.err, nil
-		}
 		return true
 	}
 	ctx, cancel := context.WithCancel(ts.ctx)
@@ -386,27 +379,18 @@ func (a *App) downloadWith(p *Pane, plan linkPlan) bool {
 		if err == nil {
 			err = quarantine(got)
 		}
+		if err == nil && needsAssetBundle(path) {
+			got = bundleRemoteDocument(ctx, c, sid, path, got, dir)
+		}
 		update(func() {
 			switch {
 			case rex.Folder(err):
 				x.err = locales.PaneDownloadFolder()
-				if pv != nil && a.preview == pv {
-					pv.state, pv.title, pv.detail, pv.transfer = previewError, locales.PreviewRemoteFailedTitle(), x.err, nil
-				}
 			case err != nil:
 				x.err = strings.TrimPrefix(err.Error(), "rex: ")
-				if pv != nil && a.preview == pv {
-					pv.state, pv.title, pv.detail, pv.transfer = previewError, locales.PreviewRemoteFailedTitle(), x.err, nil
-				}
 			default:
 				x.done, x.ok = x.size, true
-				if pv != nil {
-					if a.preview == pv {
-						a.loadPreviewFile(pv, got)
-					}
-				} else {
-					a.openExternal(fileURL(got))
-				}
+				a.openLocalFile(got, plan.line, plan.forceDefault)
 			}
 		})
 	}()

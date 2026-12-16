@@ -194,12 +194,12 @@ type App struct {
 	// services keeps redraw requests available to menu callbacks.
 	services ui.Services
 	// mods is the modifier state read on the last frame (used to detect
-	// Option+Cmd clicks that bypass Side Preview for external apps).
+	// Option+Cmd clicks that force the system default application).
 	mods ui.Modifiers
-	// preview is the active Side Preview panel, nil when closed.
-	preview *linkPreview
 	// openURLHook overrides Services.OpenURL in unit tests without a UI tester.
 	openURLHook func(string)
+	// openCmdHook overrides exec.Command launch for custom file openers in tests.
+	openCmdHook func(name string, args []string) error
 	// Archived tabs dialog state (docs/DSK-013-archive-tabs.md).
 	archiveOpen      bool
 	archiveQuery     string

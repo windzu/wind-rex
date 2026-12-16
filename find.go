@@ -118,10 +118,10 @@ func (a *App) findCount() string {
 var linkLine = regexp.MustCompile(`^(.*?)(:\d+)(?::\d+)?$`)
 
 // openLink opens a link the terminal hands over according to DSK-011:
-// HTTP(S) links open in the system default browser; previewable local and
-// remote files open in WindRex's Side Preview; PDFs, folders, and unsupported
-// formats open in the system default app. Holding Option bypasses Side Preview
-// and opens files directly in the system default app.
+// HTTP(S) links open in the system default browser; local and remote files
+// open externally (using the configured FileOpener for code/Markdown/text, or
+// the system default app otherwise). Holding Option forces the system default
+// application.
 func (a *App) openLink(p *Pane, link string) bool {
 	return a.openLinkWith(p, link, a.mods&ui.Alt != 0)
 }
@@ -153,7 +153,7 @@ const (
 // building a frame again.
 func (a *App) isLink(p *Pane, link string, update func(func())) bool {
 	path, ok := linkPath(link)
-	if !ok || p == nil {
+	if !ok || p == nil || isUnsafeLocalPath(path) {
 		return false
 	}
 	dir, web := strings.HasSuffix(path, "/") || strings.HasSuffix(path, `\`), webPath(path)

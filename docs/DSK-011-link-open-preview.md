@@ -1,106 +1,91 @@
 ---
 name: DSK-011
-description: "Defines the macOS terminal link opening and Side Preview rule matrix for HTTP(S) URLs, local paths, OSC 8 hyperlinks, remote host downloads, and embedded Markdown images and links. Use when you change terminal link routing, Side Preview rendering, remote file download handoff, Markdown asset loading, or preview focus restoration."
+description: "Defines the desktop terminal link opening rules for HTTP(S) URLs, local paths, OSC 8 hyperlinks, remote host downloads with Markdown/HTML relative asset bundling, and configurable external editors. Use when you change terminal link routing, remote file downloads, asset bundling, or external file opening."
 metadata:
   created: "2026-11-26"
-  updated: "2026-12-03"
+  updated: "2026-12-16"
 ---
 
-# DSK-011: macOS terminal link opening and side preview rules
+# DSK-011: Desktop terminal link opening and external file handoff
 
-Status: built (Refs #42, #70).
+Status: built (Refs #42, #70; Side Preview removed in favor of external opening + remote asset bundling).
 
-This document defines predictable link opening and Side Preview rules for macOS terminal links in WindRex. It extends [`DSK-010`](DSK-010-trim-browser-and-web.md).
+This document defines predictable link opening rules for desktop terminal links in WindRex. It extends [`DSK-010`](DSK-010-trim-browser-and-web.md).
 
 ## Problem
 
-Agents print web URLs, online documentation links, local paths, remote paths, and OSC 8 titled hyperlinks in terminal panes. On `main`, every `⌘`-clicked file path opens in a macOS external application (`find.go`, `openLink`, and `upload.go`, `download`), while `http(s)://` URLs fall through to the system default browser.
-
-Users cannot tell which clicked link stays inside WindRex and which link switches focus to another application. In addition, local OSC 8 `file://` hyperlinks bypass `openLink` and hand off directly to the OS, and missing local files or offline remote hosts fail silently without feedback.
+1. Agents print web URLs, local paths, remote paths, and OSC 8 hyperlinks in terminal panes. Links need consistent routing, clear errors when a file is missing or a remote host is offline, and protection against unsafe device/pipe paths.
+2. An earlier in-window Side Preview panel sat beside the active tab's panes (`inset` layout). Opening and closing it shrank and expanded every terminal pane, sending two `Resize` (`SIGWINCH`) cycles to remote shells and TUIs; on high-latency hosts this caused noticeable full-screen redraw and scroll-back churn. Meanwhile, desktop OSes already provide superior native viewers (Preview.app, browsers, VS Code/Cursor/Zed) that never resize or occlude the terminal.
 
 ## Goal
 
-- Publish one explicit rule matrix covering plain paths, URLs, and OSC 8 hyperlinks across local and remote panes.
-- Keep all HTTP(S) links, including web pages, online docs, and direct image URLs, in the system default browser, consistent with [`DSK-010`](DSK-010-trim-browser-and-web.md).
-- Preview lightweight local and remote images, Markdown files, and plain text, code, or log files inside a Side Preview panel in the current WindRex window.
-- Hand off PDFs, folders, and unsupported binary formats directly to the macOS default application, and provide `⌥⌘`-click to bypass Side Preview for any file.
-- Include the file name, source path (with remote host badge when remote), a prominent **Open in Default App** action, and **Close** (`Esc` or `×`) that restores keyboard focus to the original terminal pane.
-- Show clear error and fallback states when a file is missing, unreadable, oversized, binary, blocked, or fails remote transfer.
+- Route every clicked terminal link cleanly to an external application without ever resizing or occluding terminal panes.
+- Keep all HTTP(S) links (web pages, online docs, direct image URLs) in the system default browser (`DSK-010`).
+- Open local files directly and download remote files into `~/Downloads` (with macOS quarantine) before opening externally.
+- When downloading a remote Markdown (`.md`, `.markdown`, `.mdx`) or HTML (`.html`, `.htm`) file that references relative assets (images, stylesheets, scripts), bundle those relative assets alongside the downloaded document in a dedicated subfolder of `~/Downloads` so external viewers (VS Code, Typora, browsers) render all images and styles intact.
+- Provide a **Settings › Terminal › Open Code & Docs With** preference (`fileOpener` in `settings.json`): System Default (default), Visual Studio Code, Cursor, Zed, or a custom application name/path, with `:line` jump support for VS Code, Cursor, and Zed. Hold `⌥` (`Option`/`Alt`) while clicking to always open in the system default app.
+- Show clear inline banner or transfer errors when a file is missing, blocked, or on an offline/unsupported host.
 
 ## Non-goals
 
-- Embedding a webview or fetching remote `http(s)://` image URLs inside WindRex. Embedded browser panes were removed in [`DSK-010`](DSK-010-trim-browser-and-web.md).
-- Building a native PDF page renderer inside MyGo. PDFs open cleanly in the system default PDF app (Preview.app on macOS).
-- Changing terminal inline image protocols (Kitty, Sixel, iTerm2). Inline terminal images render directly in the terminal grid and are separate from clicked links.
-- Changing iOS or web client link handling.
+- In-window Side Preview drawer or embedded image/Markdown renderer on Desktop (removed to eliminate terminal resize/redraw churn and reduce maintenance surface).
+- Changing iOS or web client link handling. iOS keeps its built-in Quick Look and HTML/SVG WKWebView previews (`docs/IOS-025-html-svg-preview.md`).
+- Changing terminal inline image protocols (Kitty, Sixel, iTerm2).
 
 ## Design
 
 ### Behavior
 
-1. **Trigger gestures**: On macOS, `⌘`-click (`Ctrl`-click on Linux and Windows) follows the default rule matrix below. Holding Option (`⌥⌘`-click) bypasses Side Preview and opens any local or downloaded remote file directly in the system default application.
-2. **HTTP(S) links**: All `http://`, `https://`, and schemeless web links (such as `docs.example.com/guide`) open in the system default browser, whether they point to web pages, online documentation, or direct image URLs (such as `https://example.com/chart.png`). WindRex never performs background HTTP fetches or embeds a webview for clicked web links.
-3. **Side Preview for previewable files**: Clicking a local or remote image, Markdown document, or plain text/code/log file opens a right-hand Side Preview panel beside the active tab's panes inside the same window. The terminal remains visible while the user reads the preview.
-4. **Remote file preview flow**: On a remote host that supports file transfer, clicking a previewable file immediately opens Side Preview in a downloading state with the remote host badge, remote path, live progress bar, and Cancel button. The file downloads to `~/Downloads`, receives the macOS `com.apple.quarantine` attribute (`quarantine`), and then renders inside Side Preview.
-5. **External handoff and non-previewable formats**: PDFs, folders, and unsupported binary formats bypass Side Preview and open in the macOS default application (Preview.app for PDFs, Finder for local folders). Inside Side Preview, clicking **Open in Default App** hands off the local or downloaded file to the system default application via `Services.OpenURL` (`mygo.Shell.OpenExternal` / `NSWorkspace`).
-6. **Focus restoration**: Opening Side Preview moves keyboard focus to the preview panel so `Esc` closes it immediately. Clicking the `×` button or pressing `Esc` closes Side Preview and sets `App.focusReq` back to the originating terminal pane (`originPane`), restoring terminal typing without an extra click. If the user clicks back into the terminal while Side Preview stays open, `Esc` goes to the terminal program instead of closing the preview.
-7. **Error and fallback states**: Missing or unreadable local files, blocked device/pipe paths, oversized previewable files, binary files masquerading with text extensions, corrupt images, offline remote hosts, and remote transfer failures all display a clear message in Side Preview. When a readable file exists on disk (oversized, binary, or image decode error), Side Preview offers **Open in Default App**.
-8. **Embedded Markdown images and links**: Inside a Markdown Side Preview, standalone image paragraphs load relative and host-absolute image paths (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.svg`) against the original Markdown file's directory rather than the terminal's current working directory or `~/Downloads`. For remote Markdown previews, WindRex streams embedded images directly into memory from the same remote host via `rex.Client.GetFile` (without cluttering `~/Downloads`), enforcing the 20 MB image cap, bounded concurrency, and cancellation when the preview closes or switches. If an embedded image fails to load (remote host offline, file missing, unreadable, oversized, or decode error), Side Preview renders an inline error card naming the image and reason while keeping the rest of the document readable. Embedded `http(s)://` image URLs are not fetched in the background; they render an inline notice that opens in the system default browser on click. Clicking relative Markdown links resolves against the original Markdown file's directory (POSIX, `~/`, and Windows paths) and opens images, sibling Markdown docs, or files through the same Side Preview / external rules; HTTP(S) links open in the system default browser.
+1. **Trigger gestures**: On macOS, `⌘`-click (`Ctrl`-click on Linux and Windows) follows the rule matrix below. Holding Option/Alt (`⌥⌘`-click) bypasses any custom `fileOpener` setting and opens the file directly in the system default application.
+2. **HTTP(S) links**: All `http://`, `https://`, and schemeless web links (`docs.example.com/guide`) open in the system default browser. On local panes, an existing local file at the same relative path takes precedence over a schemeless web path.
+3. **Local files and folders**: Plain paths and OSC 8 `file://` URIs (with optional `:line` or `:line:col`) are checked with `isUnsafeLocalPath`, resolved against the pane's working directory, and verified with `os.Stat`. Missing or unreadable files show a banner error instead of failing silently. Directories open in the system file manager; files open via the configured `fileOpener` (for code/Markdown/text) or system default app (for images, HTML, PDFs, and other formats).
+4. **Remote files**: On a remote host that supports file transfer, clicking a file downloads it into `~/Downloads` (showing progress in the pane's transfer toast without touching pane layout), applies macOS `com.apple.quarantine`, and opens it externally. Offline or unsupported hosts show a banner error naming the host.
+5. **Remote Markdown & HTML relative asset bundling**:
+   - After downloading a remote `.md`/`.markdown`/`.mdx` or `.html`/`.htm` file (up to 4 MB UTF-8 text), WindRex inspects it for relative local asset references:
+     - Markdown: AST image nodes (`![alt](dest)`, including inside lists/blockquotes/tables and linked images `[![alt](src)](href)`) and embedded HTML `<img src="...">` tags.
+     - HTML: relative `src` / `href` / `data` references on `<img>`, `<link>`, `<script>`, `<source>`, and `<object>`.
+   - Remote `http(s)://`, `data:`, `mailto:`, `javascript:`, and `#anchor` references are left untouched.
+   - If no relative assets are referenced, the downloaded file stays directly in `~/Downloads` and opens immediately.
+   - If relative assets are referenced, WindRex creates a dedicated folder under `~/Downloads` (e.g. `~/Downloads/<stem>` or `~/Downloads/<stem> (1)`), places the document inside it, and downloads up to 32 unique referenced assets (concurrency 4, 20 MB per asset, 64 MB total) from the same remote host via `rex.Client.GetFile`, resolving paths against the original remote document's directory (`resolveRemoteRelative`).
+   - Safe in-tree relative paths (`./charts/loss.png`, `img/a.svg`) are written to the matching relative path under the bundle folder and quarantined, so original links work verbatim. Parent-traversing (`../shared/fig.png`) or remote-absolute (`/work/fig.png`) asset references are written under `<bundle>/_assets/<hash>-<name>` (never escaping the bundle directory), quarantined, and rewritten in the downloaded copy of the document.
+   - Individual missing or unreadable assets are skipped gracefully so the document still opens.
+6. **External editor (`fileOpener`)**:
+   - Stored in `settings.json` as `fileOpener` (`""` = System Default, `"vscode"`, `"cursor"`, `"zed"`, or a custom app name/path).
+   - Applies to clicked Markdown, code, config, and plain-text files (`isCodeOrDocPath`). Images, HTML, PDFs, folders, and binaries always use the system default app.
+   - For `"vscode"` / `"cursor"`, uses the CLI (`code -g path:line` / `cursor -g path:line`) when available on `PATH` (or standard macOS app bundle path), falling back to `open -a "Visual Studio Code"` / `open -a "Cursor"` on macOS. For `"zed"`, uses `zed path:line` or `open -a "Zed"`. For custom values, runs `open -a <name> <path>` on macOS (or direct executable invocation when a path/binary is given). If launching the configured app fails, falls back to the system default app (`Services.OpenURL`).
 
 ### Rule Matrix
 
-| Link or Content Type | Plain or OSC 8 | Local Session (`⌘`-click) | Remote Session (`⌘`-click) | Bypass (`⌥⌘`-click) |
-| --- | --- | --- | --- | --- |
-| Web pages and online docs (`http://`, `https://`, schemeless host/path) | Both | System default browser | System default browser | System default browser |
-| HTTP(S) direct image URLs (`https://example.com/a.png`) | Both | System default browser | System default browser | System default browser |
-| Other external URL schemes (`mailto:`, etc.) | Both | System default handler | System default handler | System default handler |
-| Images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.svg`) up to 20 MB | Plain path or `file://` | WindRex Side Preview (`ui.Image`, aspect ratio preserved) | Download to `~/Downloads` (quarantined), then WindRex Side Preview | Local: Preview.app / default app. Remote: download, then default app |
-| Markdown (`.md`, `.markdown`, `.mdx`) up to 2 MB | Plain path or `file://` | WindRex Side Preview (`markdown.View`) | Download to `~/Downloads` (quarantined), then WindRex Side Preview | Local: default app. Remote: download, then default app |
-| Plain text, code, config, logs (`.txt`, `.log`, `.json`, `.yaml`, `.yml`, `.toml`, `.csv`, `.go`, `.ts`, `.py`, `.rs`, `.swift`, `.diff`, etc.) up to 2 MB | Plain path or `file://` | WindRex Side Preview (scrollable monospace view, optional `:line` badge) | Download to `~/Downloads` (quarantined), then WindRex Side Preview | Local: default app. Remote: download, then default app |
-| PDF documents (`.pdf`) | Plain path or `file://` | System default app (macOS Preview.app) | Download to `~/Downloads` (quarantined), then system default app | Same (system default app) |
-| Folders / directories | Plain path or `file://` | System default app (Finder) | Transfer list error (`Folders are not downloaded yet`) | Local: Finder. Remote: error |
-| Unsupported binary formats (`.zip`, `.dmg`, `.docx`, `.mp4`, etc.) | Plain path or `file://` | System default app | Download to `~/Downloads` (quarantined), then system default app | Same (system default app) |
-| Oversized previewable files (> 20 MB image or > 2 MB text/Markdown) | Plain path or `file://` | WindRex Side Preview size-limit state with **Open in Default App** | Download to `~/Downloads`, then Side Preview size-limit state with **Open in Default App** | System default app directly |
-| Missing or unreadable local file | Plain path or `file://` | WindRex Side Preview error state with path and reason | Not applicable | Same error state |
-| Remote host offline, unsupported, or transfer failed | Plain path or `file://` | Not applicable | WindRex Side Preview error state naming host and cause | Same error state |
-
-### Model
-
-- `linkDest` classifies every clicked link into one of four outcomes: `linkDestNone`, `linkDestBrowser`, `linkDestExternal`, or `linkDestPreview`.
-- `previewKind` classifies previewable files into `previewImage`, `previewMarkdown`, or `previewText`.
-- `classifyLink` (`link_preview_route.go`) parses explicit URLs (`http`, `https`, `file`, and other schemes), schemeless web paths (`webURL`), and plain file paths with optional `:line:col` suffixes (`parseFileLink`). On local panes, an existing local file takes precedence over a schemeless web path, preserving existing `find.go` behavior.
-- `linkPreview` (`link_preview.go`) holds the active window's Side Preview state: originating pane (`originPane`), display name and path, optional remote host label and line number, local file path once available, state (`previewLoading`, `previewReady`, `previewFallback`, `previewError`), decoded `ui.ImageSource` (scaled to at most 2048 px per side via `ui.DecodeBitmapScaled` or `ui.ParseSVG`), text content, `markdown.Options`, per-preview cancellation context (`ctx`/`cancel`), embedded Markdown image cache (`mdImages`), concurrency semaphore (`imgSem`), and focus request flag (`wantFocus`).
-- Safe caps bound memory and UI work: `previewMaxImageBytes` is 20 MB, `previewMaxTextBytes` is 2 MB, and `previewMaxImageFetches` limits concurrent remote image reads per Markdown preview to 4. Text files containing NUL bytes (`0x00`) or invalid binary sequences switch to the fallback state with **Open in Default App**.
+| Link or Content Type | Local Session (`⌘`-click) | Remote Session (`⌘`-click) | Bypass (`⌥⌘`-click) |
+| --- | --- | --- | --- |
+| `http://`, `https://`, schemeless web URL | System default browser | System default browser | System default browser |
+| Other URL schemes (`mailto:`, etc.) | System default handler | System default handler | System default handler |
+| Images (`.png`, `.jpg`, `.svg`, etc.), PDF, HTML, binaries | System default app (Preview / Browser) | Download to `~/Downloads` (HTML bundles relative assets if any), quarantine, open in system default app | System default app |
+| Markdown (`.md`, `.markdown`, `.mdx`) | Configured `fileOpener` (or system default) | Download to `~/Downloads` (bundles relative images if any), quarantine, open in `fileOpener` (or system default) | System default app |
+| Code, config, logs (`.go`, `.ts`, `.py`, `.json`, `.txt`, etc., optional `:line`) | Configured `fileOpener` with `:line` jump (or system default) | Download to `~/Downloads`, quarantine, open in `fileOpener` with `:line` jump (or system default) | System default app |
+| Folders / directories | System file manager (Finder) | Transfer error (`Folders are not downloaded yet`) | Same |
+| Unsafe device/pipe path, missing local file, offline remote host | Error banner (no crash, no silent failure) | Error banner naming host and cause | Same |
 
 ### Code
 
-- `link_preview.go`: Core types (`previewKind`, `previewState`, `linkPreview`), size caps, and Side Preview lifecycle/controller (`App.openLinkWith`, `App.openLocalPreview`, `App.openRemotePreview`, `App.showPreviewError`, `App.loadPreviewFile`, `App.openPreviewExternal`, `App.closePreview`).
-- `link_preview_route.go`: Link classification (`linkDest`, `linkPlan`, `classifyLink`, `parseFileLink`, `previewKindForPath`, `isUnsafeLocalPath`) and Markdown destination/relative path resolution (`parseMarkdownAssetDest`, `resolveRemoteRelative`, `App.openPreviewMarkdownLink`).
-- `link_preview_assets.go`: Image decoding (`decodePreviewImage`), Markdown image paragraph extraction (`markdownImageItems`), and bounded local/remote embedded image loading and caching (`previewImageEntry`, `App.previewMarkdownImage`, `App.loadPreviewMarkdownImage`, `App.loadRemoteMarkdownImage`, `App.loadLocalMarkdownImage`).
-- `link_preview_view.go`: Side Preview drawer layout, Markdown theme, and embedded Markdown image block rendering (`fitImageSize`, `previewPanelWidth`, `linkPreview.previewMarkdownTheme`, `App.linkPreviewPanel`, `App.renderPreviewMarkdownBlock`).
+- `link_preview.go`: External file opening (`App.openLinkWith`, `App.openLocalFileLink`, `App.openRemoteFileLink`, `App.openLocalFile`, `externalOpenCmd`, `App.openExternal`) and error banner feedback.
+- `link_preview_route.go`: Link classification (`linkDest`, `linkPlan`, `classifyLink`, `parseFileLink`, `isCodeOrDocPath`, `needsAssetBundle`, `isUnsafeLocalPath`) and remote relative path resolution (`parseMarkdownAssetDest`, `resolveRemoteRelative`).
+- `link_bundle.go`: Bounded remote Markdown/HTML relative asset extraction (`extractMarkdownAssets`, `extractHTMLAssets`), safe bundle directory creation, concurrent `GetFile` fetching, quarantine, and safe `_assets/` link rewriting.
+- `upload.go`: `App.downloadWith(p, plan)` downloads remote files into `~/Downloads`, invokes `bundleRemoteDocument` for `.md`/`.html`, quarantines, and opens via `App.openLocalFile`.
 - `find.go`: Routes `App.openLink` to `App.openLinkWith(p, link, a.mods&ui.Alt != 0)` and guards `isLink` with `isUnsafeLocalPath`.
-- `upload.go`: Extends remote download via `App.downloadWith(p, plan)` so previewable remote files open Side Preview immediately in the loading state and populate it on completion (checking `a.preview == pv` so a stale download never overwrites a newer preview or reopens a closed preview). Non-previewable files and `⌥⌘`-clicks continue opening externally upon completion.
-- `app.go`: Adds `mods ui.Modifiers` and `preview *linkPreview` to `App`.
-- `view.go`: Captures `a.mods = c.Modifiers()` per frame and places `App.linkPreviewPanel` beside the active tab's panes inside `App.panes` so both top-tab and sidebar layouts share one drawer placement.
-- `locales/en.json`, `locales/zh-Hans.json`, `locales/catalog_gen.go`: Adds localized Side Preview labels and error messages.
-
-## Alternatives
-
-- **Always open files in external apps and add a separate preview shortcut**: Rejected because Agent outputs frequently contain Markdown reports, screenshots, diffs, and logs where context-switching out of WindRex breaks flow. Previewing safe formats in-window by default while offering one-click **Open in Default App** and `⌥⌘`-click external bypass gives fast in-context inspection without trapping the user.
-- **Render PDFs via an embedded webview or `qlmanage -p`**: Rejected because embedded webviews were removed in [`DSK-010`](DSK-010-trim-browser-and-web.md), and `qlmanage -p` is a macOS debugging tool rather than a stable user viewer. Opening PDFs in the system default app (Preview.app) is reliable, native, and matches macOS user expectations.
-- **Fetch `http(s)://` image URLs inside Side Preview**: Rejected because remote URLs may require browser cookies, authentication, or redirects, and fetching arbitrary URLs from terminal output introduces SSRF and privacy risks. Routing all HTTP(S) links to the default browser keeps the rule simple and safe.
-- **Download embedded remote Markdown images to `~/Downloads` via `DownloadFile`**: Rejected because viewing one Markdown report with many figures would pollute the user's Downloads folder and transfer list. Streaming via `rex.Client.GetFile` keeps embedded assets in bounded memory and cancels cleanly on close.
+- `settings.go`, `settingsview.go`: `FileOpener` preference (`fileOpener`) and **Settings › Terminal › Open Code & Docs With** selector (System Default / VS Code / Cursor / Zed / Custom).
+- `locales/en.json`, `locales/zh-Hans.json`, `locales/catalog_gen.go`: Localized labels and error messages.
 
 ## Security
 
-- **Untrusted device and pipe paths**: `isUnsafeLocalPath` rejects Windows device, pipe, and redirector forms (`\\.\`, `\\?\`, `//./`, `//?/`, `\??\`, `\\;`, `//;`) and checks `rex.VolumePath` before any `os.Stat`, `os.ReadFile`, or remote `GetFile` call.
-- **Remote downloads keep macOS quarantine**: Every file downloaded from a remote host to `~/Downloads` still runs through `quarantine` before Side Preview loads it or hands it off to an external app. Embedded remote Markdown images stay in memory and are decoded without writing to disk.
-- **Markdown preview link and image safety**: Links and images inside a Markdown Side Preview only open `http`, `https`, and `mailto` URLs externally (`ui.SafeToOpen`), or resolve relative file paths against the Markdown document's own host and directory, blocking arbitrary schemes (`javascript:`, `data:`, `file:`) so a remote document can never read local disk paths.
-- **Bounded reads**: Side Preview checks file size before reading and caps image reads at 20 MB (decoding bitmaps scaled to 2048 px max side), text/Markdown reads at 2 MB, and concurrent remote Markdown image fetches at 4 per preview.
+- **Untrusted device and pipe paths**: `isUnsafeLocalPath` rejects Windows device, pipe, and redirector forms (`\\.\`, `\\?\`, `\??\`, `\\;`) and checks `rex.VolumePath` before any `os.Stat`, `os.ReadFile`, or remote `GetFile` call (including every asset reference inside a remote Markdown or HTML file).
+- **Quarantine preserved**: Every downloaded main file and bundled asset receives macOS `com.apple.quarantine` before external launch.
+- **No path traversal in bundles**: In-tree relative asset paths are verified to stay strictly within `bundleDir`; `..` or absolute references are flattened into `<bundleDir>/_assets/<hash>-<base>` with link rewriting.
+- **No shell injection**: External editors are launched directly via `exec.Command` argument arrays (never `sh -c`).
+- **Bounded work**: Asset bundling caps document inspection at 4 MB, asset count at 32, per-asset size at 20 MB, total bundle bytes at 64 MB, and concurrent fetches at 4.
 
 ## Tests
 
-- **Rule classification and safety** (`link_preview_route_test.go`, `link_preview_test.go`): Unit tests for `classifyLink`, `parseFileLink`, `parseMarkdownAssetDest`, `resolveRemoteRelative`, `previewKindForPath`, `isUnsafeLocalPath`, and `fitImageSize` across HTTP(S) web/doc/image URLs, schemeless web links, plain and OSC 8 `file://` local and remote paths, POSIX/`~/`/Windows relative paths, `:line:col` suffixes, PDFs, folders, binaries, `⌥⌘`-click bypass, and unsafe device/pipe paths.
-- **Local and remote preview flows** (`link_preview_test.go`, `link_preview_assets_test.go`, `find_test.go`, `upload_test.go`): Tests covering local image, Markdown, text, oversized, binary, empty, and missing files; remote previewable download + quarantine + Side Preview render; remote Markdown embedded images loaded via `GetFile` and relative `[查看原图]` / sibling doc links opened from another working directory; remote offline, missing image, unreadable image, and oversized image inline error cards while keeping document text readable; remote PDF/binary download + external handoff; and `⌥⌘`-click external bypass.
-- **UI interaction and focus restoration** (`link_preview_test.go`): Headless `ui.NewTester` test opening Side Preview from a terminal pane, verifying filename, path, and content render, clicking **Open in Default App** (confirming `OpenedURLs`), closing via `Esc` and via the `×` button, and verifying keyboard focus returns to the originating terminal pane so typed input reaches the shell.
-- **Design system and catalog invariants** (`docs/invariants.md` item 9): `TestDesignTokens`, `TestGlassInk`, `TestCatalogsAgree`, and `TestNoThreeDots`.
+- `link_preview_route_test.go`: Classification of URLs, plain paths, OSC 8 `file://`, `:line:col`, `isCodeOrDocPath`, `needsAssetBundle`, `resolveRemoteRelative`, and unsafe device/pipe path blocking.
+- `link_open_test.go`: Local file opening (default app, VS Code/Cursor/Zed `:line` command building, custom app, `⌥⌘` bypass, missing file & unsafe path banner errors), remote file download + quarantine + external opening, remote Markdown & HTML relative asset bundling (in-tree `./charts/plot.png`, parent `../shared/logo.svg` rewrite to `_assets/`, missing asset tolerance, offline host error), and verification that clicking links never resizes terminal panes.
+- `TestDesignTokens`, `TestGlassInk`, `TestCatalogsAgree`, `TestNoThreeDots`.
