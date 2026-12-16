@@ -153,7 +153,7 @@ const (
 // building a frame again.
 func (a *App) isLink(p *Pane, link string, update func(func())) bool {
 	path, ok := linkPath(link)
-	if !ok || p == nil {
+	if !ok || p == nil || isUnsafeLocalPath(path) {
 		return false
 	}
 	dir, web := strings.HasSuffix(path, "/") || strings.HasSuffix(path, `\`), webPath(path)
