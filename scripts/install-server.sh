@@ -172,6 +172,64 @@ atomic_install_file() {
   mv -f "$tmp" "$dest"
 }
 
+warn_proxy_env_split() {
+  local upper="${NO_PROXY:-}"
+  local lower="${no_proxy:-}"
+  if [ -n "$upper" ] && [ -n "$lower" ] && [ "$upper" != "$lower" ]; then
+    echo "Warning: NO_PROXY and no_proxy differ in the current environment." >&2
+    echo "  Clients that prefer lowercase no_proxy (curl, Python, Node) may misroute" >&2
+    echo "  Tailscale/LAN requests through your proxy. Keep NO_PROXY and no_proxy identical" >&2
+    echo "  in /etc/environment and any systemd unit overrides." >&2
+  elif [ -n "$upper" ] && [ -z "$lower" ] && [ -n "${HTTP_PROXY:-}${HTTPS_PROXY:-}${http_proxy:-}${https_proxy:-}" ]; then
+    echo "Warning: NO_PROXY is set while lowercase no_proxy is empty; set both identically" >&2
+    echo "  so curl/Python/Node clients inside sessions do not ignore bypass rules." >&2
+  fi
+}
+
+migrate_legacy_gorex_unit() {
+  local legacy_unit="${UNIT_DIR}/gorex-server.service"
+  local sc_cmd=(systemctl)
+  if [ "$MODE" = "user" ]; then
+    sc_cmd=(systemctl --user)
+  fi
+
+  local legacy_enabled=0
+  local legacy_active=0
+  if command -v systemctl >/dev/null 2>&1; then
+    if "${sc_cmd[@]}" is-enabled gorex-server.service >/dev/null 2>&1; then
+      legacy_enabled=1
+    fi
+    if "${sc_cmd[@]}" is-active gorex-server.service >/dev/null 2>&1; then
+      legacy_active=1
+    fi
+  fi
+
+  if [ ! -f "$legacy_unit" ] && [ "$legacy_enabled" -eq 0 ] && [ "$legacy_active" -eq 0 ]; then
+    return 0
+  fi
+
+  if [ -f "$legacy_unit" ] && grep -q 'Environment=.*NO_PROXY=' "$legacy_unit" && ! grep -q 'Environment=.*no_proxy=' "$legacy_unit"; then
+    echo "Warning: legacy ${legacy_unit} sets NO_PROXY without lowercase no_proxy." >&2
+    echo "  Move shared proxy bypass rules (both NO_PROXY and no_proxy) into /etc/environment." >&2
+  fi
+
+  # Never stop/kill a running legacy server; disable it so it cannot race
+  # windrex-server.service for server.sock on the next reboot.
+  if [ "$legacy_enabled" -eq 1 ]; then
+    if "${sc_cmd[@]}" disable gorex-server.service >/dev/null 2>&1; then
+      echo "Disabled legacy gorex-server.service so windrex-server.service starts cleanly on reboot."
+    else
+      echo "Warning: failed to disable legacy gorex-server.service; run '${sc_cmd[*]} disable gorex-server.service' manually." >&2
+    fi
+  fi
+
+  if [ "$legacy_active" -eq 1 ]; then
+    echo "Notice: legacy gorex-server.service is still active (kept running to preserve live shells)."
+    echo "  Sessions will transition to windrex-server.service automatically on the next reboot,"
+    echo "  or when you stop gorex-server.service during a maintenance window."
+  fi
+}
+
 OS="$(detect_os)"
 ARCH="$(detect_arch)"
 
@@ -185,9 +243,15 @@ if [ "$DRY_RUN" -eq 1 ]; then
   echo "  bin dir: $BIN_DIR"
   echo "  with relay: $WITH_RELAY"
   echo "  install systemd: $INSTALL_SYSTEMD (unit dir: $UNIT_DIR)"
+  if [ "$INSTALL_SYSTEMD" -eq 1 ] && [ -f "${UNIT_DIR}/gorex-server.service" ]; then
+    echo "  legacy unit: ${UNIT_DIR}/gorex-server.service detected (will disable without stopping)"
+  fi
   echo "  auto in-place upgrade: $((1 - NO_UPGRADE))"
+  warn_proxy_env_split
   exit 0
 fi
+
+warn_proxy_env_split
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -273,6 +337,7 @@ if [ "$INSTALL_SYSTEMD" -eq 1 ]; then
     atomic_install_file "$RELAY_UNIT_SRC" "${UNIT_DIR}/windrex-relay.service" 0644
     echo "Installed ${UNIT_DIR}/windrex-relay.service"
   fi
+  migrate_legacy_gorex_unit
   if command -v systemctl >/dev/null 2>&1; then
     if [ "$MODE" = "system" ]; then
       systemctl daemon-reload || true

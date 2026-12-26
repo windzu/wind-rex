@@ -3,6 +3,9 @@
 #   systemctl --user enable --now windrex-server
 # To keep sessions alive after logging out of SSH:
 #   loginctl enable-linger "$USER"
+# Note: if your host uses an HTTP proxy, keep both NO_PROXY and lowercase
+# no_proxy identical in /etc/environment (or a systemd drop-in), and disable
+# any legacy gorex-server.service unit so only one server binds server.sock.
 [Unit]
 Description=WindRex headless session server (user)
 After=network-online.target
